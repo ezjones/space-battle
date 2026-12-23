@@ -8,7 +8,7 @@
 struct GpuInst { uint32_t vtx = 0, idx = 0, tri = 0, seed = 0; vec3 color{1}; float p0 = 0; uint32_t team = 0; float scale = 1, p2 = 0, p3 = 0; };
 static_assert(sizeof(GpuInst) == 48);
 struct GpuLight { vec4 a, b, c, d; };   // position,influence  colour,source radius  half segment,-  velocity,-
-struct GpuVol { vec4 a, b, c, d; };     // centre,half size  velocity,frame  local X axis,variant  heat,density,seed,opacity of clay stand-in
+struct GpuVol { vec4 a, b, c, d, e; };  // centre,half size  velocity,frame  local X axis,variant  heat,density,seed,-  strongest fire nearby: position,strength (0: none)
 struct GpuPlume { vec4 a, b, c, d; };   // nozzle,radius  direction*length,co-moving flag  colour,seed  velocity,-
 struct GpuGlobals { vec4 sunDir, sunColor, planet, planetAxis; uint32_t bigLights, vols, plumes; float pixel; vec4 planetSun, lens, nova, novaB, ringN; };  // pixel: footprint per metre of distance
 

@@ -9,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 struct Vtx { vec3 p; uint n; vec2 uv; };
 struct Inst { uint vtx, idx, tri, seed; vec3 color; float p0; uint team; float scale, p2, p3; };
 struct Light { vec4 a, b, c, d; };  // position,influence  intensity,radius  half segment  velocity
-struct Vol { vec4 a, b, c, d; };    // centre,half size  velocity,frame  local X,variant  heat,density,seed
+struct Vol { vec4 a, b, c, d, e; }; // centre,half size  velocity,frame  local X,variant  heat,density,seed  nearby fire: position,irradiance
 struct Plume { vec4 a, b, c, d; };  // nozzle,radius  axis*length,co-moving  colour,seed  velocity
 struct Cam { vec3 pos, fwd, right, up; float tanHalf; };
 struct Slice { Cam c0, c1, mid; float tau, time; };
