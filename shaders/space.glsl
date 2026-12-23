@@ -8,7 +8,7 @@ float lamps(vec3 p, float share) { vec3 c = floor(p), h = hash33(ivec3(c)), k = 
 // The planet hangs at a fixed place in the sky (its centre is globals.planet, radius 1). Returns coverage in a.
 vec4 planet(vec3 d) {
     vec3 C = g.planet.xyz, S = g.planetSun.xyz; float b = dot(d, C), c2 = dot(C, C), h2 = c2 - b * b; if (b < 0.0) return vec4(0);
-    float h = sqrt(max(h2, 0.0)); vec3 sun = g.sunColor.rgb * (0.69 / PI);
+    float h = sqrt(max(h2, 0.0)); vec3 sun = g.sunColor.rgb * (mix(0.69, 1.0, g.lens.z) / PI);
     if (h >= 1.0) {  // the glowing shell of air beyond the edge
         vec3 n = normalize(d * b - C); float mu = dot(n, S), day = smoothstep(-0.30, 0.30, mu), x = (h - 1.0), fw = pow(max(dot(d, S), 0.0), 6.0);
         vec3 a = vec3(0.22, 0.50, 1.0) * 1.25 * exp(-x / 0.0055) + vec3(0.10, 0.24, 0.66) * 0.32 * exp(-x / 0.018); a = mix(vec3(1.0, 0.42, 0.14) * exp(-x / 0.005) * 0.8, a, smoothstep(-0.05, 0.30, mu)); return vec4(a * sun * day * (0.55 + 2.0 * fw) + vec3(0.012, 0.045, 0.040) * exp(-abs(x - 0.007) / 0.0025) * sun, 0.0);  // plus the thin green airglow of the night side
@@ -76,15 +76,15 @@ void march(vec3 o, vec3 d, float tmax, bool primary, inout vec3 L, inout vec3 T,
         for (int s = 0; s < N; s++) {
             vec3 q = (o + d * (t0[k] + (float(s) + j) * dt) - C) * W / R, e; float al;
             if (primary) {
-                if (dot(q, q) > 0.94 || max(volTexel(v, q * 0.78).r, volTexel(v, q).r) < 0.02) continue; Puff f = puff(v, q, age, grow, true); f.den *= smoothstep(2.0, 34.0, t0[k] + (float(s) + j) * dt); if (f.den < 0.004) continue;
+                if (dot(q, q) > 0.94 || max(volTexel(v, q * 0.78).r, volTexel(v, q).r) < 0.02) continue; Puff f = puff(v, q, age, grow, true); f.den *= smoothstep(2.0, 34.0, t0[k] + (float(s) + j) * dt); if (g.nova.w > 0.0) f.den *= smoothstep(1.0, 1.35, length(o + d * (t0[k] + (float(s) + j) * dt) - g.nova.xyz) / g.nova.w); if (f.den < 0.004) continue;
                 al = 1.0 - exp(-52.0 * f.den * v.d.y * dt / R); if (al <= 0.0) continue;
                 // Shadow of the neighbouring lobes, then of the whole cloud.
                 bool nearTap = rnd() < 0.5; float sh = al * lum(T) / T0 < 0.03 ? 1.0 : puff(v, q + vec3(0.0, nearTap ? 0.050 : 0.135, 0.0) * grow, age, grow, false).den * (nearTap ? 1.8 : 2.6), key = exp(-sh) * mix(0.10, 1.0, f.sun) * (0.85 + 1.8 * pow(max(cs, 0.0), 4.0)), ao = mix(0.22, 1.25, smoothstep(0.25, 0.78, f.h));
                 float open = mix(0.02, 0.43, crust) + 0.30 * smoothstep(0.10, 0.60, age), hot = smoothstep(open, open + 0.13, f.crease), near = smoothstep(open - 0.16, open + 0.10, f.crease), life = exp(-1.9 * age), t = (0.62 + 0.70 * sqrt(f.heat)) * life * hot * mix(1.0, 0.58 + 0.90 * f.thread, crust);
                 vec3 smoke = mix(vec3(0.270, 0.215, 0.190), vec3(0.180, 0.170, 0.170), smoothstep(0.1, 0.7, age)) * mix(0.75, 1.2, f.h);
-                float G = fireGlow(t * 1.18) * 2.2 * v.d.x; G = 12.0 * (1.0 - exp(-pow(G / 8.5, 1.40)));  // film holds the texture of the hottest gas
+                float G = fireGlow(t * 1.18) * 2.2 * v.d.x; G = 9.5 * (1.0 - exp(-pow(G / 7.5, 1.40)));  // film holds the texture of the hottest gas
                 vec3 near2 = vec3(0); if (v.e.w > 0.0 && age > 0.12) { vec3 wl = normalize(v.e.xyz - C), ql = wl * W; float s2 = al * lum(T) / T0 < 0.03 ? 1.0 : puff(v, q + ql * (nearTap ? 0.055 : 0.15) * grow, age, grow, false).den * (nearTap ? 2.0 : 3.2); near2 = vec3(1.0, 0.58, 0.27) * v.e.w * smoothstep(0.12, 0.45, age) * exp(-s2) * mix(0.03, 1.0, smoothstep(-0.35, 0.80, dot(normalize(q), ql))) * (0.8 + 2.0 * pow(max(dot(d, wl), 0.0), 4.0)) * 0.22; }  // the fire next to it
-                e = fireColor(t * 1.18) * vec3(1.0, mix(0.66, 1.0, smoothstep(1.0, 11.0, G)), mix(0.5, 1.0, smoothstep(3.0, 12.0, G))) * G + smoke * (g.sunColor.rgb * key * 0.105 + near2 + ao * vec3(0.036, 0.040, 0.052) + vec3(1.0, 0.27, 0.055) * (v.d.x * life * (1.9 * near * near * near + 0.28 * f.glow * f.glow * ao)));
+                e = fireColor(t * 1.18) * vec3(1.0, mix(0.66, 1.0, smoothstep(1.0, 9.0, G)), mix(0.5, 1.0, smoothstep(3.0, 12.0, G))) * G + smoke * (g.sunColor.rgb * key * 0.105 + near2 + ao * vec3(0.036, 0.040, 0.052) + vec3(1.0, 0.27, 0.055) * (v.d.x * life * (1.9 * near * near * near + 0.28 * f.glow * f.glow * ao)));
             } else {
                 vec4 a = volTexel(v, q); float den = a.r * a.r * 1.4 * v.d.y, t = a.g * 1.35 * 0.72; if (den < 0.002) continue; al = 1.0 - exp(-SIGMA * den * dt / R);
                 e = fireColor(t) * (fireGlow(t) * v.d.x) + vec3(1.0, 0.24, 0.045) * (a.a * a.a * 0.7 * v.d.x) + vec3(0.27, 0.25, 0.235) * (g.sunColor.rgb * a.b * a.b * ph * 1.7 + vec3(0.018, 0.026, 0.040));
@@ -117,14 +117,14 @@ bool novaRay(vec3 o, vec3 d, inout float tmax, out vec3 E) {
     E = vec3(0); vec3 c = g.nova.xyz - o; float R = g.nova.w, op = g.novaB.x, b = dot(c, d), cc = dot(c, c), h2 = max(cc - b * b, 0.0), h = sqrt(h2); bool solid = false; vec3 n = g.ringN.xyz;
     if (op > 0.0 && b > 0.0) {
         vec3 rim = normalize(d * b - c); float na = noiseTex3(rim * 0.55 + g.novaB.w * 0.05).r, nb = noiseTex3(rim * 2.3 - g.novaB.w * 0.08).a, Re = R * (1.0 + 0.10 * (na - 0.5) + 0.05 * (nb - 0.5));
-        if (h < Re) { float s = b - sqrt(Re * Re - h2); if (s > 0.0 && s < tmax && rnd() < op) { solid = true; tmax = s; } }
+        if (h < Re) { float s = b - sqrt(Re * Re - h2); if (s > 0.0 && s < tmax && rnd() < op * (1.0 - smoothstep(0.84, 1.0, h / Re))) { solid = true; tmax = s; } }
         if (!solid && b < tmax + R) { float x = max(h - Re, 0.0) / R, ray = 0.35 + 1.9 * smoothstep(0.42, 0.72, nb * 0.5 + na * 0.5); E += op * (vec3(1.0, 0.62, 0.22) * 16.0 * exp(-x * 15.0) + vec3(1.0, 0.42, 0.12) * 3.2 * ray * exp(-x * 4.2) + vec3(1.0, 0.30, 0.08) * 0.55 * exp(-x * 1.5)); }
     }
     float Rr = g.novaB.y, H = g.ringN.w; if (g.novaB.z > 0.001 && Rr > 10.0 && h < Rr * 1.01) {
         float q = sqrt(Rr * Rr * 1.02 - h2), s0 = max(b - q, 0.0), s1 = min(b + q, tmax), dn = dot(d, n), h0 = -dot(c, n); if (abs(dn) > 1e-5) { float a = (-3.2 * H - h0) / dn, e = (3.2 * H - h0) / dn; s0 = max(s0, min(a, e)); s1 = min(s1, max(a, e)); } else if (abs(h0) > 3.2 * H) s1 = s0;
         if (s1 > s0) { const int N = 16; float ds = (s1 - s0) / float(N), j = rnd(); for (int i = 0; i < N; i++) {
             vec3 p = d * (s0 + (float(i) + j) * ds) - c; float y = dot(p, n); vec3 pl = p - n * y; float r = length(pl), f = (Rr - r) / (0.24 * Rr); if (f < 0.0 || f > 1.0) continue; vec3 a = pl / r; float w = noiseTex3(a * 0.9 + 0.3).r, k = noiseTex3(vec3(a.x * 3.0, a.y * 3.0 + r / Rr * 0.7, a.z * 3.0)).r, yy = (y - H * 1.6 * (w - 0.5)) / (H * (0.60 + 0.65 * k) * mix(1.0, 0.45, f)), den = exp(-yy * yy) * smoothstep(0.0, 0.03, f) * (1.0 - f) * (1.0 - f) * (0.42 + 1.25 * smoothstep(0.34, 0.66, k));
-            E += mix(vec3(0.80, 0.88, 1.0) * 1.3, vec3(1.0, 0.45, 0.17), smoothstep(0.02, 0.36, f)) * (den * ds / 95.0 * 2.7 * g.novaB.z); } E = min(E, vec3(26.0)); }
+            E += mix(vec3(0.80, 0.88, 1.0) * 1.3, vec3(1.0, 0.45, 0.17), smoothstep(0.02, 0.36, f)) * (den * ds / 95.0 * 2.7 * mix(0.45, 1.0, smoothstep(0.05, 0.45, abs(dn))) * g.novaB.z); } E = min(E, vec3(26.0)); }
     }
     return solid;
 }
