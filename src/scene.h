@@ -33,7 +33,8 @@ struct Piece { vec3 pivot, v, v2, axis; float w, w2, t0; };  // a part of the mo
 struct Nova { vec3 c; float R = 0, op = 0, ring = 0, gain = 0; };  // the reactor going up: white ball, then a flat shock ring
 struct Turret { vec3 p, up; float phase; };
 struct Battery { int only, host; Xform x; float phase; GpuInst gi; };  // a big gun built for one cutaway; x: its platform, in the space of the ship that carries it (host < 0: the world)
-struct Spark { vec3 a, b, color; float size, cap = 3.4f; bool comet = false; };  // positions at shutter open and close
+inline float beaconLevel(uint32_t seed) { float u = float((seed * 2654435761u) >> 16 & 1023) / 1023; return .40f + .90f * u * u; }  // every swarm ship has its own brightness, so the swarm has depth
+struct Spark { vec3 a, b, color; float size, cap = 3.4f; bool comet = false, lamp = false; };  // positions at shutter open and close
 struct Dust { vec3 a, b; float bright; };
 struct LightGrid { std::vector<uint32_t> offset, index; };
 LightGrid buildGrid(const std::vector<GpuLight>& l);

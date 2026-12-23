@@ -22,7 +22,7 @@ LightGrid buildGrid(const std::vector<GpuLight>& L) {
     g.index.resize(g.offset.back()); auto at = g.offset; each([&](int c, uint32_t i) { g.index[at[c]++] = i; }); return g;
 }
 
-const vec3 BEACON{.16f, 1.f, .12f};  // green: the only colour the mothership, the lasers and the fires leave free
+const vec3 BEACON{.13f, 1.f, .30f};  // green: the only colour the mothership, the lasers and the fires leave free
 void Scene::gather(float t, int cut) {
     const vec3 sunDir = sun(cut);
     now_ = t; cut_ = cut; origin = hero(t).T; Camera cam = camera(t, cut); insts.clear(); protoOf.clear(); masks.clear(); refs_.clear(); bigLights.clear(); lights.clear(); vols.clear(); plumes.clear();
@@ -30,7 +30,7 @@ void Scene::gather(float t, int cut) {
     struct P { float key; GpuPlume p; }; std::vector<P> pl;
     for (size_t i = 0; i < actors_.size(); i++) {
         auto& a = actors_[i]; if (t < a.born || t >= a.death) continue; Xform x = a.track.at(t); vec3 v = a.track.vel(t); float d = length(x.T - cam.pos); GpuInst g = a.gi; g.scale = a.scale; bool big = a.model >= 2 && a.model != torpedoModel_; g.p0 = big ? 17.f : 1.5f; put(K_ACTOR, i, i == 0 && inside(cut) ? openProto_ : models_[a.model].proto, g, a.mask); if (i == 0 && inside(cut)) { put(K_HEAD, 0, helmetProto_, g, a.mask); put(K_ACTOR, i, glassProto_, g, 8); auto lamp = [&](vec3 at, vec3 c, float R, float r) { lights.push_back({v4(x.point(EYE + at) - origin, R), v4(c, r), {}, v4(v, 0)}); }; lamp({0, -.24f, .62f}, vec3(.35f, .75f, 1.f) * .45f, 4, .05f); lamp({-.50f, -.12f, .62f}, vec3(1.f, .74f, .50f) * .38f, 4, .035f); lamp({.50f, .20f, -.52f}, vec3(.55f, .75f, 1.f) * .45f, 4, .035f); lamp({-.50f, .20f, -.52f}, vec3(.60f, .78f, 1.f) * .34f, 4, .035f); for (int s = -1; s <= 1; s += 2) lamp({s * .40f, -.20f, -.92f}, vec3(1.f, .55f, .22f) * .16f, 3, .05f); }
-        if (a.beacon && d < 700) { lights.push_back({v4(x.point({0, 5.5f, 9}) - origin, 26), v4(vec3(.35f, 1.f, .32f) * 1500.f, .8f), {}, v4(v, 0)}); }
+        if (a.beacon && d < 700) { lights.push_back({v4(x.point({0, 3.f, 11}) - origin, 20), v4(BEACON * 260.f, .5f), {}, v4(v, 0)}); lights.push_back({v4(x.point({0, 0, 0}) + (cam.up * 13.f + normalize(x.T - cam.pos) * 9.f) - origin, 38), v4(vec3(.72f, .88f, 1.f) * 3200.f, 2.f), {}, v4(v, 0)}); }
         bool enemy = a.team == 1; vec3 col = enemy ? vec3(1.f, .26f, .07f) : vec3(.24f, .55f, 1.f); int k = 0;
         float burn = a.mask == 2 ? smoothstep(18.1f, 20.0f, t) * (1 - smoothstep(22.6f, 24.8f, t)) : 0.f;  // the hero opens the throttle for the run-in
         for (auto& n : models_[a.model].nozzles) {
@@ -50,7 +50,7 @@ void Scene::gather(float t, int cut) {
     for (size_t i = 0; i < turrets_.size(); i++) { GpuInst g; g.color = {.13f, .13f, .145f}; g.team = 1; g.seed = uint32_t(i); g.p0 = 2.2f; put(K_TURRET, i, turretProto_, g); }
 
     // The running lights of the swarm are drawn over the finished picture, where no mirror can see them: for the pilot's visor they also exist as glowing shapes that only reflections meet.
-    if (inside(cut)) for (size_t i = 1; i < actors_.size(); i++) if (auto& a = actors_[i]; a.beacon && t >= a.born && t < a.death && length(a.track.pos(t) - origin) < 900) for (int k = 0; k < 3; k++) { GpuInst g; g.color = BEACON; put(K_GLINT, i * 3 + k, boltProto_, g, 4); }
+    if (inside(cut)) for (size_t i = 1; i < actors_.size(); i++) if (auto& a = actors_[i]; a.beacon && t >= a.born && t < a.death && length(a.track.pos(t) - origin) < 900) for (int k = 0; k < 3; k++) { if (k != 1 && length(a.track.pos(t) - origin) > 260) continue; GpuInst g; g.color = BEACON * (.42f * beaconLevel(uint32_t(a.gi.seed))); put(K_GLINT, i * 3 + k, boltProto_, g, 4); }
     // The big guns of a cutaway, each with a work light and, for an instant, the flash at its muzzles.
     for (size_t i = 0; i < batteries_.size(); i++) {
         auto& b = batteries_[i]; if (b.only != cut) continue; Xform x = battery(b, t); vec3 v = (battery(b, t + .01f).T - battery(b, t - .01f).T) * 50.f; for (int k = 0; k < 4; k++) put(K_BATTERY, i * 8 + k, batteryProto_ + std::min(k, 2), b.gi); if (b.host < 0) put(K_BATTERY, i * 8 + 4, batteryProto_ + 3, b.gi); else if (int(i) == lead_[cut]) for (int k = 0; k < 2; k++) put(K_BATTERY, i * 8 + 5 + k, dressProto_ + k, b.gi);
@@ -107,7 +107,7 @@ void Scene::transforms(float t, float (*out)[12]) const {
         case K_CHUNK: { bool k = r.i >> 31; auto& c = (k ? wrecks_ : chunks_)[r.i & 0x7fffffff]; float age = k ? t : t - c.t0, s = c.scale * (k ? 1.f : 1 - smoothstep(c.life - 1.2f, c.life, age)); s = std::max(s, 1e-3f); vec3 u = std::fabs(c.axis.y) < .9f ? vec3(0, 1, 0) : vec3(1, 0, 0), f = normalize(cross(u, c.axis)); x.Z = rotateAbout(f, c.axis, c.w * age); x.Y = c.axis; x.X = cross(x.Y, x.Z); x.X *= s; x.Y *= s; x.Z *= s; x.T = c.p + c.v * age; break; }
         case K_HEAD: x = head(t); break;
         case K_BATTERY: x = batteryPart(batteries_[r.i / 8], r.i & 7, t); break;
-        case K_GLINT: { auto& a = actors_[r.i / 3]; Xform q = a.track.at(t); int k = int(r.i % 3) - 1; float w = std::max(.30f, length(q.T - origin) * (k ? .0036f : .0068f)) * (a.doomed ? 1.f : .02f + .98f * smoothstep(0, .40f, a.death - t)); x = frame(q.point({5.f * k, .3f, k ? 0.f : 5.f}), a.track.vel(now_) - actors_[0].track.vel(now_), {.1f, 1, .2f}); x.X *= w; x.Y *= w; x.Z *= w * 4; break; }
+        case K_GLINT: { auto& a = actors_[r.i / 3]; Xform q = a.track.at(t); int k = int(r.i % 3) - 1; float w = std::max(.30f, length(q.T - origin) * (k ? .0028f : .0050f)) * (a.doomed ? 1.f : .02f + .98f * smoothstep(0, .40f, a.death - t)); x = frame(q.point({5.f * k, .3f, k ? 0.f : 5.f}), a.track.vel(now_) - actors_[0].track.vel(now_), {.1f, 1, .2f}); x.X *= w; x.Y *= w; x.Z *= w * 4; break; }
         case K_PLACED: x = drift(placed_[r.i].piece, placed_[r.i].x, t); break;
         case K_TURRET: { auto& q = turrets_[r.i]; x = drift(pieceOf(q.p), frame(q.p, turretAim(q, std::min(t, 35.f)), q.up), t); break; }
         }
@@ -133,10 +133,10 @@ void Scene::sparks(float t, float shutter, std::vector<Spark>& out, int cut) con
             if (near < .35f) continue; Rng q(kid); for (int j = 0; j < 4; j++) { float born = life * q.range(.04f, .8f), l2 = q.range(.18f, .6f), g = age - born; vec3 side = rd(q) * (b.R * q.range(.15f, .75f)); if (g < 0 || g > l2) continue; vec3 p0 = where(dir, sp, k, b.t0 + born), vel = b.v + dir * (sp * std::exp(-k * born) * .45f) + side; auto at = [&](float x) { return p0 + vel * std::max(0.f, x - b.t0 - born); }; float e = g / l2; out.push_back({at(a0 - .012f), at(a1), cool(.25f + .75f * e) * (15.f * (1 - e) * (1 - e)), sz * .30f}); }
         }
     }
-    for (auto& a : actors_) if (a.beacon && t >= a.born && t < a.death) {  // the swarm's running lights: a hot lamp on the nose, two small ones on the wings
-        Xform x0 = a.track.at(a0), x1 = a.track.at(a1); float in = smoothstep(0, .25f, t - a.born) * (a.doomed ? 1.f : smoothstep(0, .40f, a.death - t)); vec3 col = BEACON; Xform xt = a.track.at(a0 - .004f - .036f * smoothstep(120, 380, length(x1.T - cam.pos)));
-        out.push_back({xt.point({0, 0, 6.5f}), x1.point({0, 0, 6.5f}), mix(col, vec3(1, 1, 1), .16f) * (30.f * in), 11.f, 12.f, true}); if (length(x1.T - cam.pos) < 420) out.push_back({x0.point({0, 0, 6.7f}), x1.point({0, 0, 6.7f}), vec3(.75f, 1, .7f) * (30.f * in), 3.5f, 5.f, true});
-        for (float s : {-1.f, 1.f}) out.push_back({xt.point({5.f * s, .4f, 1}), x1.point({5.f * s, .4f, 1}), col * (22.f * in), 4.f, 6.f, true});
+    for (auto& a : actors_) if (a.beacon && t >= a.born && t < a.death) {  // the swarm's running lights: a small lamp on the nose and a fainter one on each wing, smeared only by real movement
+        Xform x0 = a.track.at(a0), x1 = a.track.at(a1); float in = smoothstep(0, .25f, t - a.born) * (a.doomed ? 1.f : smoothstep(0, .40f, a.death - t)), d = length(x1.T - cam.pos), far = mix(1.f, .85f, smoothstep(250, 900, d)); in *= beaconLevel(uint32_t(a.gi.seed));
+        out.push_back({x0.point({0, 0, 6.5f}), x1.point({0, 0, 6.5f}), BEACON * (15.f * in * far), 9.f, 8.f, false, true});
+        if (d < 380) for (float s : {-1.f, 1.f}) out.push_back({x0.point({5.f * s, .4f, 1}), x1.point({5.f * s, .4f, 1}), BEACON * (5.f * in * (1 - smoothstep(180, 380, d))), 4.f, 5.f, false, true});
     }
     for (auto& a : actors_) if (a.model < 2 && t >= a.born && t < a.death && a.mask != 2) {  // distant engines
         Xform x = a.track.at(t); float d = length(x.T - cam.pos); if (d < 260 || d > 5500) continue; vec3 col = a.team ? vec3(1.f, .30f, .09f) : vec3(.30f, .60f, 1.f); out.push_back({x.point({0, 0, -5}), x.point({0, 0, -5.f - 13}), col * (9.f * smoothstep(260, 420, d)), 1.5f});
