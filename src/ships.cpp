@@ -407,4 +407,4 @@ Mesh buildReactor() {
     for (int i = 0; i < 10; i++) { float a = 2 * PI * i / 10; vec3 d{std::cos(a), std::sin(a), 0}; m.tube(d * 62.f + vec3(0, 0, -52), d * 70.f + vec3(0, 0, 60), 3.2f, M_DARK, 10); m.tube(d * 50.f + vec3(0, 0, -8), d * 100.f + vec3(0, 0, 6), 4.f, M_HULL, 10); m.tube(d * 58.f + vec3(0, 0, -58), d * 64.f + vec3(0, 0, -40), 5.f, M_HULL, 10); } return m;
 }
 Mesh buildFloodlight() { Mesh m; m.box({-3.4f, -2.2f, -1.9f}, {3.4f, .3f, 1.9f}, M_DARK); m.box({-3, .1f, -1.5f}, {3, .5f, 1.5f}, M_BAY); for (float x : {-3.6f, 3.6f}) m.box({x - .3f, -4, -.5f}, {x + .3f, 1.1f, .5f}, M_HULL); return m; }
-Mesh buildBolt() { Mesh m; m.lathe({{0, -1}, {.55f, -.93f}, {1, -.75f}, {1, .85f}, {.7f, .96f}, {0, 1}}, {M_BOLT}, {}, 10); return m; }
+Mesh buildBolt() { Mesh m; m.lathe({{0, -1}, {.40f, -.985f}, {.75f, -.94f}, {1, -.84f}, {1, .90f}, {.80f, .96f}, {.45f, .99f}, {0, 1}}, {M_BOLT}, {}, 14); return m; }

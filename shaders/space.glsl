@@ -8,10 +8,10 @@ float lamps(vec3 p, float share) { vec3 c = floor(p), h = hash33(ivec3(c)), k = 
 // The planet hangs at a fixed place in the sky (its centre is globals.planet, radius 1). Returns coverage in a.
 vec4 planet(vec3 d) {
     vec3 C = g.planet.xyz, S = g.planetSun.xyz; float b = dot(d, C), c2 = dot(C, C), h2 = c2 - b * b; if (b < 0.0) return vec4(0);
-    float h = sqrt(max(h2, 0.0)); vec3 sun = g.sunColor.rgb / PI;
+    float h = sqrt(max(h2, 0.0)); vec3 sun = g.sunColor.rgb * (0.69 / PI);
     if (h >= 1.0) {  // the glowing shell of air beyond the edge
         vec3 n = normalize(d * b - C); float mu = dot(n, S), day = smoothstep(-0.30, 0.30, mu), x = (h - 1.0), fw = pow(max(dot(d, S), 0.0), 6.0);
-        vec3 a = vec3(0.16, 0.42, 1.0) * exp(-x / 0.016) + vec3(0.10, 0.22, 0.60) * 0.35 * exp(-x / 0.045); a = mix(vec3(1.0, 0.42, 0.14) * exp(-x / 0.010) * 0.8, a, smoothstep(-0.05, 0.30, mu)); return vec4(a * sun * day * (0.55 + 2.0 * fw) + vec3(0.012, 0.045, 0.040) * exp(-abs(x - 0.012) / 0.006) * sun, 0.0);  // plus the thin green airglow of the night side
+        vec3 a = vec3(0.22, 0.50, 1.0) * 1.25 * exp(-x / 0.0055) + vec3(0.10, 0.24, 0.66) * 0.32 * exp(-x / 0.018); a = mix(vec3(1.0, 0.42, 0.14) * exp(-x / 0.005) * 0.8, a, smoothstep(-0.05, 0.30, mu)); return vec4(a * sun * day * (0.55 + 2.0 * fw) + vec3(0.012, 0.045, 0.040) * exp(-abs(x - 0.007) / 0.0025) * sun, 0.0);  // plus the thin green airglow of the night side
     }
     vec3 n = d * (b - sqrt(1.0 - h2)) - C, A = g.planetAxis.xyz; float mu = dot(n, S), nv = max(dot(n, -d), 0.0);
     float lat = dot(n, A), sp = g.planetAxis.w * (1.0 + 0.6 * lat * lat); vec3 e1 = normalize(cross(A, vec3(0.3, 0.1, 1.0))), e2 = cross(A, e1); vec3 q = vec3(dot(n, e1), lat, dot(n, e2)); q.xz = mat2(cos(sp), -sin(sp), sin(sp), cos(sp)) * q.xz;
@@ -30,11 +30,11 @@ vec4 planet(vec3 d) {
     float core = pow(smoothstep(0.46, 0.74, noiseTex3(q * 2.1 + 0.2).b), 2.0), town = pow(smoothstep(0.44, 0.74, noiseTex3(q * 7.0 + 0.6).b), 2.0), dots = pow(smoothstep(0.38, 0.74, noiseTex3(q * 23.0).b), 1.6), grid = 0.35 + 1.3 * dots;
     float r1 = 1.0 - abs(noiseTex3(q * 1.35 + 0.33).g * 2.0 - 1.0), r2 = 1.0 - abs(noiseTex3(q * 3.1 + 0.77).r * 2.0 - 1.0); float road = smoothstep(0.945, 0.995, r1) + 0.6 * smoothstep(0.945, 0.995, r2);
     // Light comes from separate points: big towns on a coarse lattice, streets and villages on finer ones.
-    float glow = core * 0.9 + town * 0.7 + road * 0.8, p1 = lamps(q * 46.0, 0.25 + 0.75 * clamp(glow, 0.0, 1.0)), p2 = lamps(q * 105.0 + 7.0, 0.10 + 0.85 * clamp(glow, 0.0, 1.0)), p3 = lamps(q * 230.0 + 3.0, 0.05 + 0.90 * clamp(glow, 0.0, 1.0));
-    float city = live * (0.25 + 0.75 * people) * (p1 * (0.5 + 2.2 * core) * 1.3 + p2 * (0.35 + 1.8 * glow) * 1.2 + p3 * (0.15 + 1.6 * glow) + glow * 0.055); vec3 lamp = mix(vec3(1.0, 0.46, 0.14), vec3(1.0, 0.82, 0.58), clamp(core * 1.2 + 0.5 * noiseTex3(q * 5.0).g, 0.0, 1.0)); col += lamp * city * night * (1.0 - 0.72 * cl) * 1.9;
+    float glow = core * 0.9 + town * 0.6 + road * 0.45, p1 = lamps(q * 95.0, 0.25 + 0.75 * clamp(glow, 0.0, 1.0)), p2 = lamps(q * 200.0 + 7.0, 0.10 + 0.85 * clamp(glow, 0.0, 1.0)), p3 = lamps(q * 390.0 + 3.0, 0.05 + 0.90 * clamp(glow, 0.0, 1.0));
+    float city = live * (0.25 + 0.75 * people) * (p1 * (0.5 + 2.2 * core) * 1.3 + p2 * (0.35 + 1.8 * glow) * 1.2 + p3 * (0.15 + 1.9 * glow) + glow * glow * 0.022); vec3 lamp = mix(vec3(1.0, 0.46, 0.14), vec3(1.0, 0.82, 0.58), clamp(core * 1.2 + 0.5 * noiseTex3(q * 5.0).g, 0.0, 1.0)); col += lamp * city * night * (1.0 - 0.72 * cl) * 1.9;
     // Lightning inside the storm bands.
     vec3 sc = floor(q * 7.0); vec3 fl = hash33(ivec3(sc) + 40 + int(floor(g.sunDir.w * 5.0)) * 17); float bolt = step(0.985, fl.x) * smoothstep(0.75, 0.0, length(fract(q * 7.0) - 0.5) * 1.7) * step(fract(g.sunDir.w * 5.0), 0.45); col += vec3(0.55, 0.70, 1.0) * bolt * cl * night * (0.3 + noiseTex3(q * 6.0).b) * 0.8;
-    float air = pow(1.0 - nv, 2.6), dl = smoothstep(-0.22, 0.35, mu); vec3 haze = mix(vec3(1.0, 0.38, 0.13), vec3(0.17, 0.42, 1.0), smoothstep(-0.02, 0.30, mu)); col = mix(col, haze * dl * 0.75, clamp(air * 0.90 + 0.04, 0.0, 1.0) * dl); col += vec3(0.020, 0.075, 0.060) * pow(1.0 - nv, 5.0) * night;
+    float air = pow(1.0 - nv, 4.6), dl = smoothstep(-0.22, 0.35, mu); vec3 haze = mix(vec3(1.0, 0.38, 0.13), vec3(0.17, 0.42, 1.0), smoothstep(-0.02, 0.30, mu)); col = mix(col, haze * dl * 0.75, clamp(air * 0.90 + 0.04, 0.0, 1.0) * dl); col += vec3(0.020, 0.075, 0.060) * pow(1.0 - nv, 5.0) * night;
     return vec4(col * sun, 1.0);
 }
 vec3 nebula(vec3 d) {
@@ -82,9 +82,9 @@ void march(vec3 o, vec3 d, float tmax, bool primary, inout vec3 L, inout vec3 T,
                 bool nearTap = rnd() < 0.5; float sh = al * lum(T) / T0 < 0.03 ? 1.0 : puff(v, q + vec3(0.0, nearTap ? 0.050 : 0.135, 0.0) * grow, age, grow, false).den * (nearTap ? 1.8 : 2.6), key = exp(-sh) * mix(0.10, 1.0, f.sun) * (0.85 + 1.8 * pow(max(cs, 0.0), 4.0)), ao = mix(0.22, 1.25, smoothstep(0.25, 0.78, f.h));
                 float open = mix(0.02, 0.43, crust) + 0.30 * smoothstep(0.10, 0.60, age), hot = smoothstep(open, open + 0.13, f.crease), near = smoothstep(open - 0.16, open + 0.10, f.crease), life = exp(-1.9 * age), t = (0.62 + 0.70 * sqrt(f.heat)) * life * hot * mix(1.0, 0.58 + 0.90 * f.thread, crust);
                 vec3 smoke = mix(vec3(0.270, 0.215, 0.190), vec3(0.180, 0.170, 0.170), smoothstep(0.1, 0.7, age)) * mix(0.75, 1.2, f.h);
-                float G = fireGlow(t * 1.18) * 2.2 * v.d.x; G = 7.5 * (1.0 - exp(-pow(G / 5.0, 1.35)));  // film holds the texture of the hottest gas
+                float G = fireGlow(t * 1.18) * 2.2 * v.d.x; G = 12.0 * (1.0 - exp(-pow(G / 8.5, 1.40)));  // film holds the texture of the hottest gas
                 vec3 near2 = vec3(0); if (v.e.w > 0.0 && age > 0.12) { vec3 wl = normalize(v.e.xyz - C), ql = wl * W; float s2 = al * lum(T) / T0 < 0.03 ? 1.0 : puff(v, q + ql * (nearTap ? 0.055 : 0.15) * grow, age, grow, false).den * (nearTap ? 2.0 : 3.2); near2 = vec3(1.0, 0.58, 0.27) * v.e.w * smoothstep(0.12, 0.45, age) * exp(-s2) * mix(0.03, 1.0, smoothstep(-0.35, 0.80, dot(normalize(q), ql))) * (0.8 + 2.0 * pow(max(dot(d, wl), 0.0), 4.0)) * 0.22; }  // the fire next to it
-                e = fireColor(t * 1.18) * G + smoke * (g.sunColor.rgb * key * 0.135 + near2 + ao * vec3(0.036, 0.040, 0.052) + vec3(1.0, 0.27, 0.055) * (v.d.x * life * (1.9 * near * near * near + 0.28 * f.glow * f.glow * ao)));
+                e = fireColor(t * 1.18) * vec3(1.0, mix(0.66, 1.0, smoothstep(1.0, 11.0, G)), mix(0.5, 1.0, smoothstep(3.0, 12.0, G))) * G + smoke * (g.sunColor.rgb * key * 0.105 + near2 + ao * vec3(0.036, 0.040, 0.052) + vec3(1.0, 0.27, 0.055) * (v.d.x * life * (1.9 * near * near * near + 0.28 * f.glow * f.glow * ao)));
             } else {
                 vec4 a = volTexel(v, q); float den = a.r * a.r * 1.4 * v.d.y, t = a.g * 1.35 * 0.72; if (den < 0.002) continue; al = 1.0 - exp(-SIGMA * den * dt / R);
                 e = fireColor(t) * (fireGlow(t) * v.d.x) + vec3(1.0, 0.24, 0.045) * (a.a * a.a * 0.7 * v.d.x) + vec3(0.27, 0.25, 0.235) * (g.sunColor.rgb * a.b * a.b * ph * 1.7 + vec3(0.018, 0.026, 0.040));

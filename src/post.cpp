@@ -118,11 +118,11 @@ void Post::run(const Scene& s, GBuffer& g, float t, float shutter, uint32_t fram
     rgb.resize(size_t(N) * 3); const Level& B = L[1]; const Level& S = L[0];
     rows(h, [&](int y) {
         for (int x = 0; x < w; x++) {
-            float u = (x + .5f) / w - .5f, v = (y + .5f) / h - .5f, r2 = u * u + v * v * .6f, ca = .0062f * r2; vec3 c;
+            float u = (x + .5f) / w - .5f, v = (y + .5f) / h - .5f, r2 = u * u + v * v * .6f, ca = .0034f * r2; vec3 c;
             float rr = u * u * asp * asp + v * v, kd = (1 + KD * rr) / (1 + KD * RM), X = (u * kd + .5f) * w - .5f + wx, Y = (v * kd + .5f) * h - .5f + wy, un = u * kd, vn = v * kd;  // slight barrel distortion
-            c.x = S.lin(X + u * w * ca * 2, Y + v * h * ca * 2).x; c.y = S.lin(X, Y).y; c.z = S.lin(X - u * w * ca * 2, Y - v * h * ca * 2).z; c = mix(c, edge.lin(X * .5f - .25f, Y * .5f - .25f), .55f * smoothstep(.13f, .42f, r2));
-            vec3 bl = B.lin(X * .5f - .25f, Y * .5f - .25f); c = c * .90f + bl * .115f;
-            { vec3 sk = st.lin((X + .5f) * s2 - .5f, (Y + .5f) * s2 - .5f); float e = dot(sk, {.3f, .5f, .2f}); c += vec3(.16f, .42f, 1.f) * (e * .20f) + sk * .035f; }
+            c.x = S.lin(X + u * w * ca * 2, Y + v * h * ca * 2).x; c.y = S.lin(X, Y).y; c.z = S.lin(X - u * w * ca * 2, Y - v * h * ca * 2).z; c = mix(c, edge.lin(X * .5f - .25f, Y * .5f - .25f), .28f * smoothstep(.16f, .42f, r2));
+            vec3 bl = B.lin(X * .5f - .25f, Y * .5f - .25f); c = c * .90f + bl * .135f;
+            { vec3 sk = st.lin((X + .5f) * s2 - .5f, (Y + .5f) * s2 - .5f); float e = dot(sk, {.3f, .5f, .2f}), hi = std::max({sk.x, sk.y, sk.z, 1e-6f}), lo = std::min({sk.x, sk.y, sk.z}); c += mix(vec3(.16f, .42f, 1.f), sk / hi, .85f * smoothstep(.45f, .80f, 1 - lo / hi) * (sk.z < hi)) * (e * .20f) + sk * .035f; }  // blue, as anamorphic glass does, but a red or green light keeps its own colour
             { vec3 a = hal.lin((X + .5f) * s2 - .5f, (Y + .5f) * s2 - .5f), b = hal2.lin((X + .5f) * s3 - .5f, (Y + .5f) * s3 - .5f); c += vec3(1.f, .30f, .09f) * (dot(a, {.4f, .5f, .1f}) * .030f + dot(b, {.4f, .5f, .1f}) * .045f); }
             { static const float KS[] = {-.55f, -1.35f, .42f, -2.2f}; static const vec3 KT[] = {{.45f, .75f, 1.f}, {1.f, .55f, .30f}, {.40f, .62f, 1.f}, {.70f, .45f, 1.f}}; for (int k = 0; k < 4; k++) { float gu = un * KS[k], gv = vn * KS[k]; if (std::fabs(gu) > .5f || std::fabs(gv) > .5f) continue; float e = 1 - smoothstep(.12f, .5f, std::max(std::fabs(gu), std::fabs(gv))); c += gh.lin((gu + .5f) * gh.w - .5f, (gv + .5f) * gh.h - .5f) * KT[k] * (e * .020f); } }
             c += bl * (dirtAt((u + .5f) * p->dw, (v + .5f) * p->dh) * .060f);
@@ -130,7 +130,7 @@ void Post::run(const Scene& s, GBuffer& g, float t, float shutter, uint32_t fram
             if (const float all = glow; all > 0) {
                 const float glow = in ? all * mix(1.f, .16f, near.lin((X + .5f) * .25f - .5f, (Y + .5f) * .25f - .5f).x) : all;
                 float dx = (x - np.x) / h, dy = (y - np.y) / h, q = std::sqrt(dx * dx + dy * dy), e = std::max(0.f, q - nr), rim = .16f + .84f * smoothstep(nr * .80f, nr * 1.06f, q), in = near.p.empty() ? rim : 1.f, an = std::atan2(dy, dx), ray = 1 + .55f * noise1(an * 9 + 40, 311) + .35f * noise1(an * 27 + 90 + nt * .6f, 312);
-                c += (vec3(1.f, .50f, .16f) * (1.5f * std::exp(-e * 6.5f) * ray) + vec3(1.f, .36f, .10f) * (.62f * std::exp(-e * 1.7f) * (.7f + .3f * ray)) + vec3(1.f, .60f, .32f) * .10f) * (glow * in);
+                c += (vec3(1.f, .50f, .16f) * (1.5f * std::exp(-e * 6.5f) * ray) + vec3(1.f, .36f, .10f) * (.46f * std::exp(-e * 2.0f) * (.7f + .3f * ray)) + vec3(1.f, .60f, .32f) * .045f) * (glow * in);
                 c += (vec3(1.f, .70f, .36f) * (1.5f * std::exp(-std::fabs(dy) * 70)) + vec3(1.f, .52f, .20f) * (.45f * std::exp(-std::fabs(dy) * 16) + .5f * std::exp(-std::fabs(dy - .19f) * 90) + .35f * std::exp(-std::fabs(dy + .26f) * 120)) + vec3(.45f, .42f, 1.f) * (.55f * std::exp(-std::fabs(dy + .11f + dx * .16f) * 110) * smoothstep(.1f, .5f, std::fabs(dx)))) * (glow * in * std::exp(-std::fabs(dx) * 1.25f));
                 for (int k = 0; k < 3; k++) { float hr = (e - .30f - .012f * k) / .016f; c[k] += glow * .20f * std::exp(-hr * hr) * (.6f + .4f * ray); }  // halo, split into colours
                 static const float GP[] = {-.45f, -.85f, -1.3f, .55f, 1.5f, -1.9f}, GR[] = {.055f, .10f, .16f, .045f, .12f, .24f}; static const vec3 GC[] = {{1.f, .62f, .25f}, {1.f, .42f, .16f}, {.9f, .55f, .30f}, {.55f, .60f, 1.f}, {1.f, .50f, .22f}, {.65f, .35f, .55f}};

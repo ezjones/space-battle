@@ -425,7 +425,7 @@ std::string Scene::check() const {
 vec3 Scene::turretAim(const Turret& q, float t) const { vec3 h = actors_[0].track.pos(t + .35f), d = normalize(h - q.p); float up = dot(d, q.up); if (up < .06f) d = normalize(d + q.up * (.06f - up)); return d; }
 
 void Scene::build(float seconds) {
-    duration = seconds; sunDir = normalize({.80f, .46f, -.16f}); planetSun = normalize({.34f, .42f, .84f}); sunColor = vec3(1.f, .93f, .84f) * 11.f; planetDir = normalize({-.50f, -.17f, .85f}); planetDist = 1.72f;
+    duration = seconds; sunDir = normalize({.80f, .46f, -.16f}); planetSun = normalize({.34f, .42f, .84f}); sunColor = vec3(1.f, .92f, .81f) * 16.f; planetDir = normalize({-.50f, -.17f, .85f}); planetDist = 1.72f;
     buildPace(); buildModels(); buildHeroPath(); buildMothership(); buildCapitals(); buildEscorts(); buildSwarm(); buildSkirmish(); buildWaves(); buildLaunch(); buildBatteries(); buildFinale(); buildWrecks(); buildCamera(); cullSwarm(); clearLens(); clearCuts();
     { Camera c = camera(RING_PASS - .1f); std::printf("ending: lens %.0f m from the reactor, ring at %.0f m when it should pass\n", length(nova(RING_PASS).c - c.pos), nova(RING_PASS).ring); vec3 d = normalize(nova(RING_PASS).c - c.pos), u = normalize(c.up - d * dot(c.up, d)), s = cross(u, d); ringUp_ = normalize(u * std::cos(.075f) - d * std::sin(.075f) + s * .10f); }  // the shock ring passes just under the lens, a little off level
 }

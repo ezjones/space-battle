@@ -41,7 +41,7 @@ void Scene::gather(float t, int cut) {
     }
     std::sort(pl.begin(), pl.end(), [](auto& a, auto& b) { return a.key > b.key; }); for (size_t i = 0; i < std::min<size_t>(pl.size(), 96); i++) plumes.push_back(pl[i].p);
     for (size_t i = size_t(std::lower_bound(bolts_.begin(), bolts_.end(), t - 2.f, [](auto& b, float x) { return b.t0 < x; }) - bolts_.begin()); i < bolts_.size() && bolts_[i].t0 < t + .02f; i++) {
-        auto& b = bolts_[i]; float age = t - b.t0; if (age > b.life || (b.only >= 0 && b.only != cut)) continue; vec3 p = b.p + b.v * age - origin; float d = length(p + origin - cam.pos); if (d > 6000) continue; GpuInst g; g.color = b.color; g.seed = uint32_t(i); put(K_BOLT, i, boltProto_, g, 1);
+        auto& b = bolts_[i]; float age = t - b.t0; if (age > b.life || (b.only >= 0 && b.only != cut)) continue; vec3 p = b.p + b.v * age - origin; float d = length(p + origin - cam.pos); if (d > 6000) continue; GpuInst g; g.color = b.color; g.seed = uint32_t(i); g.p2 = b.r * 540 / (std::max(d, 1.f) * cam.tanHalf); put(K_BOLT, i, boltProto_, g, 1);
         if (length(p) < 1250) { bool big = b.r > .5f; lights.push_back({v4(p, big ? 260.f : 75.f), v4(b.color * (big ? 6000.f : 60.f), b.r), v4(normalize(b.v) * (b.len * .5f), 0), v4(b.v, 0)}); if (age < .045f && age >= 0) lights.push_back({v4(b.p + b.v * .004f - origin, 40), v4(b.color * (b.lead ? 60.f : 200.f), .3f), {}, v4(b.v * .3f, 0)}); }
     }
     for (auto& b : bolts_) if (b.lead && t >= b.t0 && t < b.t0 + .045f && plumes.size() < 100) plumes.push_back({v4(b.p + actors_[0].track.vel(t) * (t - b.t0) - origin, .42f), v4(hero(t).Z * 3.4f, 1), v4(b.color, 0), {}});  // the hero's muzzle flashes
@@ -57,6 +57,11 @@ void Scene::gather(float t, int cut) {
         lights.push_back({v4(x.point({-9, 13, -9}) - origin, 38), v4(vec3(.66f, .84f, 1.f) * 900.f, 1.2f), {}, v4(v, 0)}); lights.push_back({v4(x.point({11, 4, -12}) - origin, 30), v4(vec3(1.f, .42f, .20f) * 300.f, .9f), {}, v4(v, 0)});
         if (b.host < 0) { lights.push_back({v4(x.point({-15, 12, 13}) - origin, 45), v4(vec3(.74f, .87f, 1.f) * 2600.f, 1.6f), {}, v4(v, 0)}); lights.push_back({v4(x.point({12, 13, -13}) - origin, 45), v4(vec3(.60f, .80f, 1.f) * 3000.f, 1.4f), {}, v4(v, 0)}); }  // no sun down in the trench
         for (int k = 0; k < 2; k++) if (float f = recoil(b, k, t); f > .25f) { Xform q = batteryPart(b, 2 + k, t); plumes.push_back({v4(q.point({0, 0, 14.2f}) - origin, 1.15f * f), v4(q.Z * (11.f * f), 1), v4({1.f, .10f, .03f}, float(i * 2 + k)), v4(v, 0)}); lights.push_back({v4(batteryPart(b, 2 + k, t).point({0, 0, 17.5f}) - origin, 90), v4(vec3(1.f, .22f, .09f) * (9000.f * f), 1.0f), {}, v4(v, 0)}); }
+    }
+    // Out in the open: a cool rim from behind and a low warm fill, so the ship stands clear of the black.
+    if (float k = smoothstep(.5f, 1.5f, t) * (1 - smoothstep(23.4f, 24.6f, t)); k > 0 && !inside(cut)) {
+        vec3 v = actors_[0].track.vel(t), away = normalize(origin - cam.pos);
+        lights.push_back({v4(cam.up * 18.f + away * 24.f - cam.right * 14.f, 60), v4(vec3(.62f, .82f, 1.f) * (3600.f * k), 3.f), {}, v4(v, 0)}); lights.push_back({v4(cam.right * 24.f + cam.up * 9.f - away * 8.f, 55), v4(vec3(1.f, .80f, .60f) * (1900.f * k), 3.f), {}, v4(v, 0)});
     }
     // In the dark of the trench a rim light and a soft fill travel with the hero, short enough in reach to leave the walls alone.
     if (float k = smoothstep(23.4f, 24.6f, t) * (1 - smoothstep(34.5f, 34.9f, t)); k > 0 && !inside(cut)) {
@@ -76,11 +81,11 @@ void Scene::gather(float t, int cut) {
         if (t < b.t0) break; if (hush && length(b.p - cam.pos) < 150) continue; float age = t - b.t0; if (age >= b.life) continue; float k = age / b.life; vec3 drag = b.v * ((1 - std::exp(-age * .5f)) / .5f), p = b.p + drag - origin; float d = length(p + origin - cam.pos), R = b.R * (.74f + .42f * (1 - std::exp(-2.2f * k))); vec3 v = b.v * std::exp(-age * .5f);
         vec3 ax = std::fabs(sunDir.y) < .9f ? normalize(cross({0, 1, 0}, sunDir)) : vec3(1, 0, 0); ax = rotateAbout(ax, sunDir, b.spin); float fr = std::pow(k, 1 / 1.6f) * 39; Nova nv = nova(t); float swept = nv.op > 0 && b.t0 < FINAL ? 1 - smoothstep(FINAL + .05f, FINAL + .7f, t) : 1; if (swept <= 0) continue;
         if (R / (d * vis) > .004f) vs.push_back({R / std::max(d, R * .5f), {v4(p, R), v4(v, fr), v4(ax, float(b.variant)), {b.heat, b.density * swept * (1 - smoothstep(.55f, 1, k)), float(b.seed & 1023) * .13f, 0}, {}}});
-        float e = b.R * b.R * b.heat * (17 * std::exp(-age * 5.f / b.life) + 26 * std::exp(-age * 16)) * (.9f + .1f * noise1(t * 14, b.seed)); e = 6e5f * (1 - std::exp(-e / 6e5f)); vec3 col = mix(vec3(1.f, .46f, .15f), vec3(1.f, .78f, .52f), std::exp(-age * 6)); float dh = std::min(d, length(p)); ls.push_back({e / (dh * dh + 900), {v4(p, 45 * b.R), v4(col * e, b.R * .5f), {}, v4(v, 0)}});
+        float e = b.R * b.R * b.heat * (17 * std::exp(-age * 5.f / b.life) + 26 * std::exp(-age * 16)) * (.9f + .1f * noise1(t * 14, b.seed)); e = 2.2e5f * (1 - std::exp(-e / 2.2e5f)); vec3 col = mix(vec3(1.f, .46f, .15f), vec3(1.f, .78f, .52f), std::exp(-age * 6)); float dh = std::min(d, length(p)); ls.push_back({e / (dh * dh + 900), {v4(p, 45 * b.R), v4(col * e, b.R * .5f), {}, v4(v, 0)}});
     }
     std::sort(vs.begin(), vs.end(), [](auto& a, auto& b) { return a.key > b.key; }); for (size_t i = 0; i < std::min<size_t>(vs.size(), 80); i++) vols.push_back(vs[i].v);
-    vec3 core = vec3(0, 0, 8530) - origin; float surge = 1 + .5f * sat((t - 32.5f) * 3) + .08f * noise1(t * 9, 4); ls.push_back({1e9f, {v4(core - vec3(0, 0, 40), 5000), v4(vec3(1.f, .50f, .16f) * (180000.f * surge), 40), {}, {}}});
-    Nova nv = nova(t); if (nv.R > 0) { float e = 5.0e8f * nv.op + 2.2e8f * std::exp(-std::max(0.f, t - FINAL - 1) * .8f); ls.push_back({4e9f, {v4(nv.c - origin, 60000), v4(vec3(1.f, .78f, .52f) * e, nv.R * .6f), {}, {}}}); }
+    vec3 core = vec3(0, 0, 8530) - origin; float surge = 1 + .5f * sat((t - 32.5f) * 3) + .08f * noise1(t * 9, 4); ls.push_back({1e9f, {v4(core - vec3(0, 0, 40), 5000), v4(vec3(1.f, .50f, .16f) * (120000.f * surge), 40), {}, {}}});
+    Nova nv = nova(t); if (nv.R > 0) { float e = 5.0e8f * nv.op * (1 - .72f * smoothstep(FINAL + .6f, FINAL + 3.2f, t)) + 2.2e8f * std::exp(-std::max(0.f, t - FINAL - 1) * .8f); ls.push_back({4e9f, {v4(nv.c - origin, 60000), v4(vec3(1.f, .78f, .52f) * e, nv.R * .6f), {}, {}}}); }
     std::sort(ls.begin(), ls.end(), [](auto& a, auto& b) { return a.key > b.key; }); for (size_t i = 0; i < std::min<size_t>(ls.size(), 40); i++) bigLights.push_back(ls[i].l);
     // Smoke is lit by the fire next to it as well as by the sun: each cloud gets the one light that reaches it strongest, other than its own.
     for (auto& v : vols) { vec3 c{v.a.x, v.a.y, v.a.z}; float best = .08f; for (auto& l : bigLights) { vec3 q{l.a.x, l.a.y, l.a.z}; float d2 = dot(q - c, q - c), R = v.a.w; if (d2 < R * R * .02f) continue; float e = std::max({l.b.x, l.b.y, l.b.z}) / (d2 + l.b.w * l.b.w + R * R * .25f); if (e > best) { best = e; v.e = v4(q, 11.f * (1 - std::exp(-e / 11.f))); } } }

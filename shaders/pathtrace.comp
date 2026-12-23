@@ -148,7 +148,7 @@ void main() {
         if (T == vec3(0)) { if (first) aDepth = t; break; }
         if (nS) { L += T * vec3(1.0, 0.92, 0.74) * (first ? 34.0 : 22.0); if (first) { aDepth = t; aAlb = vec3(1); } break; }
         // Bounced light is darker below than above, and two soft lamps outside the frame give metal something to reflect.
-        if (!hit) { float op; vec3 c = sky(d, op); if (!first) c += vec3(0.10, 0.125, 0.19) * (0.10 + 0.55 * (0.5 + 0.5 * d.y)) + studio(normalize(d + clamp(1.0 - length(o) / 40.0, 0.0, 1.0) * o / 5.0)) * (length(o) < 40.0 ? mix(0.72, 0.10, g.lens.z) : 0.8) + op * 1.5 * nebula(d); if (first) { open = op * lum(T); aAlb = clamp(c, 0.0, 1.0); if (dot(d, g.sunDir.xyz) > g.sunColor.w) c += g.sunColor.rgb * 160.0 * op; } L += T * c; break; }
+        if (!hit) { float op; vec3 c = sky(d, op); if (!first) c += vec3(0.10, 0.125, 0.19) * (0.06 + 0.34 * (0.5 + 0.5 * d.y)) + studio(normalize(d + clamp(1.0 - length(o) / 40.0, 0.0, 1.0) * o / 5.0)) * (length(o) < 40.0 ? mix(0.60, 0.10, g.lens.z) : 0.55) + op * 1.5 * nebula(d); if (first) { open = op * lum(T); aAlb = clamp(c, 0.0, 1.0); if (dot(d, g.sunDir.xyz) > g.sunColor.w) c += g.sunColor.rgb * 160.0 * op; } L += T * c; break; }
 
         Inst I = insts[ii]; uvec3 id = uvec3(indices[I.idx + prim * 3u], indices[I.idx + prim * 3u + 1u], indices[I.idx + prim * 3u + 2u]) + I.vtx; Vtx A = verts[id.x], B = verts[id.y], C = verts[id.z]; vec3 w = vec3(1.0 - bc.x - bc.y, bc), p = A.p * w.x + B.p * w.y + C.p * w.z;
         vec3 gO = cross(B.p - A.p, C.p - A.p), nO = normalize(unpackN(A.n) * w.x + unpackN(B.n) * w.y + unpackN(C.n) * w.z); mat3 nm = transpose(mat3(w2o)); vec3 Ng = normalize(nm * gO), N = normalize(nm * nO); if (dot(Ng, d) > 0.0) Ng = -Ng; if (dot(N, Ng) < 0.0) { N = -N; nO = -nO; }
