@@ -156,7 +156,7 @@ void main() {
         if (dot(s.N, V) < 0.02) s.N = normalize(s.N + V * (0.03 - dot(s.N, V))); if (dot(s.Nc, V) < 0.02) s.Nc = normalize(s.Nc + V * (0.03 - dot(s.Nc, V))); P += Ng * (0.003 + 3e-5 * t);
         vec3 em = s.emit + (glossy ? s.emitL : vec3(0)); L += first ? T * em : min(T * em, vec3(9.0)); if (first) { aAlb = clamp(s.base + em / (1.0 + em) + 0.02, 0.0, 1.0); aN = s.N; aDepth = travelled; }
         if (b == 3) break; vec3 D = T * (direct(P, Ng, V, s, first ? 12 : 5) + sunlight(P, Ng, V, s, first)); bool craft = I.p0 < 5.0 && (mat == M_HERO || mat == M_ACCENT || mat == M_SHELL || mat == M_TRIM);
-        float peak = max(D.r, max(D.g, D.b)), lim = !first ? 6.0 : craft ? 5.0 : g.nova.w > 0.0 ? 8.0 : 40.0; L += D * min(1.0, lim / max(peak, 1e-6));  // dimmed as a whole, so a hot spot keeps its colour
+        float peak = max(D.r, max(D.g, D.b)), lim = !first ? 6.0 : craft ? 9.0 : g.nova.w > 0.0 ? 8.0 : 40.0; L += D * min(1.0, lim / max(peak, 1e-6));  // dimmed as a whole, so a hot spot keeps its colour
 
         // Choose one lobe: clearcoat, base specular or diffuse.
         float fc = coatF(s, max(dot(s.Nc, V), 0.0)); vec3 f0 = mix(vec3(0.04), s.base, s.metal), Fb = schlick(f0, max(dot(s.N, V), 0.0)), df = s.base * (1.0 - s.metal);
