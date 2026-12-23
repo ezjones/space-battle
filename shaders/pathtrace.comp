@@ -1,0 +1,171 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+// One dispatch traces one path per pixel at one instant inside the shutter interval.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct Vtx { vec3 p; uint n; vec2 uv; };
+struct Inst { uint vtx, idx, tri, seed; vec3 color; float p0; uint team; float scale, p2, p3; };
+struct Light { vec4 a, b, c, d; };  // position,influence  intensity,radius  half segment  velocity
+struct Vol { vec4 a, b, c, d; };    // centre,half size  velocity,frame  local X,variant  heat,density,seed
+struct Plume { vec4 a, b, c, d; };  // nozzle,radius  axis*length,co-moving  colour,seed  velocity
+struct Cam { vec3 pos, fwd, right, up; float tanHalf; };
+struct Slice { Cam c0, c1, mid; float tau, time; };
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, scalar) buffer Accum { vec4 accum[]; };  // rgb sum, open sky (for the stars)
+layout(set = 0, binding = 2, scalar) buffer Aux { vec4 aux[]; };      // 5 per pixel: albedo+depth, normal, then VEIL slices of smoke by distance
+layout(set = 0, binding = 3, scalar) readonly buffer VB { Vtx verts[]; };
+layout(set = 0, binding = 4, scalar) readonly buffer IB { uint indices[]; };
+layout(set = 0, binding = 5, scalar) readonly buffer MB { uint triMat[]; };
+layout(set = 0, binding = 6, scalar) readonly buffer INB { Inst insts[]; };
+layout(set = 0, binding = 7, scalar) readonly buffer BL { Light big[]; };
+layout(set = 0, binding = 8, scalar) readonly buffer LB { Light lights[]; };
+layout(set = 0, binding = 9, scalar) readonly buffer LO { uint gridOff[]; };
+layout(set = 0, binding = 10, scalar) readonly buffer LI { uint gridIdx[]; };
+layout(set = 0, binding = 11, scalar) readonly buffer SB { Slice slices[]; };
+layout(set = 0, binding = 12, scalar) readonly buffer VO { Vol vols[]; };
+layout(set = 0, binding = 13, scalar) readonly buffer PL { Plume plumes[]; };
+layout(set = 0, binding = 14, scalar) readonly buffer GL { vec4 sunDir, sunColor, planet, planetAxis; uint bigLights, vols, plumes; float pixel; vec4 planetSun, lens, nova, novaB, ringN; } g;  // lens: aperture radius, focus distance
+layout(set = 0, binding = 15) uniform sampler3D noiseTex;
+layout(set = 0, binding = 16) uniform sampler3D pyro[120];
+layout(push_constant) uniform PC { uint width, height, slice, frame, spp, clay; } pc;
+
+const float PI = 3.14159265, CELL = 40.0, FAR = 60000.0; const int GRID = 64;
+uint rs; float rnd() { rs = rs * 747796405u + 2891336453u; uint w = ((rs >> ((rs >> 28u) + 4u)) ^ rs) * 277803737u; return float(((w >> 22u) ^ w) >> 8u) * (1.0 / 16777216.0); }
+vec2 rnd2() { return vec2(rnd(), rnd()); }
+float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 unpackN(uint u) { vec2 e = max(vec2(ivec2(int(u << 16u) >> 16, int(u) >> 16)) / 32767.0, -1.0); vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y)); float t = max(-n.z, 0.0); n.xy += mix(vec2(t), vec2(-t), greaterThanEqual(n.xy, vec2(0))); return normalize(n); }
+void basis(vec3 n, out vec3 t, out vec3 b) { float s = n.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), c = n.x * n.y * a; t = vec3(1.0 + s * n.x * n.x * a, s * c, -s * n.x); b = vec3(c, s + n.y * n.y * a, -n.y); }
+
+float ggxD(float nh, float a) { float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
+float smithV(float nv, float nl, float a) { float a2 = a * a; return 0.5 / max(nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2), 1e-5); }
+float smithG1(float n, float a) { float a2 = a * a; return 2.0 * n / (n + sqrt(a2 + (1.0 - a2) * n * n)); }
+vec3 schlick(vec3 f0, float c) { return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0); }
+vec3 sampleVNDF(vec3 v, float a, vec2 u) {  // v in tangent space
+    vec3 h = normalize(vec3(a * v.xy, v.z)); float phi = 2.0 * PI * u.x, z = (1.0 - u.y) * (1.0 + h.z) - h.z, s = sqrt(clamp(1.0 - z * z, 0.0, 1.0));
+    vec3 m = vec3(s * cos(phi), s * sin(phi), z) + h; return normalize(vec3(a * m.xy, max(m.z, 1e-6)));
+}
+float gTau;
+uvec3 pcg3(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v; }
+vec3 hash33(ivec3 p) { return vec3(pcg3(uvec3(p)) >> 8u) * (1.0 / 16777216.0); }
+#include "space.glsl"
+#include "materials.glsl"
+
+const float GLOSSY = 0.25;  // lobes smoother than this are lit by traced rays, rougher ones by light sampling
+float coatF(Surf s, float c) { return min(1.0, s.coat * (0.050 + 0.950 * pow(clamp(1.0 - c, 0.0, 1.0), 5.0))); }
+vec3 evalBrdf(Surf s, vec3 V, vec3 L) {  // includes the cosine
+    float nl = dot(s.N, L), nv = max(dot(s.N, V), 0.02); vec3 H = normalize(V + L), r = vec3(0); float fc = coatF(s, max(dot(s.Nc, V), 0.0));
+    if (nl > 0.0) {
+        vec3 f0 = mix(vec3(0.04), s.base, s.metal), F = schlick(f0, dot(V, H)); r = s.base * (1.0 - s.metal) * (1.0 - F) / PI;
+        if (s.rough >= GLOSSY) { float a = s.rough * s.rough; r += F * ggxD(max(dot(s.N, H), 0.0), a) * smithV(nv, nl, a); } r *= nl * (1.0 - fc);
+    }
+    float cl = dot(s.Nc, L); if (s.coat > 0.0 && s.coatRough >= GLOSSY && cl > 0.0) { float a = s.coatRough * s.coatRough; r += coatF(s, dot(V, H)) * ggxD(max(dot(s.Nc, H), 0.0), a) * smithV(max(dot(s.Nc, V), 0.02), cl, a) * cl; }
+    return r;
+}
+
+
+vec3 lightAt(Light l, vec3 P, vec3 u, out vec3 wi, out float dist) {  // irradiance on a facing surface
+    float z = u.y * 2.0 - 1.0, r = sqrt(1.0 - z * z); vec3 q = l.a.xyz + l.d.xyz * gTau + l.c.xyz * (u.z * 2.0 - 1.0) + l.b.w * vec3(r * cos(6.2832 * u.x), z, r * sin(6.2832 * u.x));
+    vec3 d = q - P; float d2 = dot(d, d); dist = sqrt(d2); wi = d / max(dist, 1e-4); float k = dist / l.a.w; if (k >= 1.0) return vec3(0); float w = 1.0 - k * k * k * k; return l.b.rgb * w * w / max(d2, l.b.w * l.b.w + 0.2);
+}
+int cellOf(vec3 P) { ivec3 c = ivec3(floor(P / CELL)) + GRID / 2; if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(GRID)))) return -1; return (c.z * GRID + c.y) * GRID + c.x; }
+bool occluded(vec3 o, vec3 d, float t) {
+    rayQueryEXT q; rayQueryInitializeEXT(q, tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xf7, o, 0.0, d, t);
+    while (rayQueryProceedEXT(q)) {} return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// Resampled light selection: every fireball, plus lasers and engines from the local grid cell; then one shadow ray.
+#define PICK(LIGHT, COUNT, M) { uint n = COUNT; if (n > 0u) { int m = int(min(n, uint(M))); uint st = n / uint(m); for (int i = 0; i < m; i++) { uint span = i == m - 1 ? n - uint(i) * st : st, j = min(uint(i) * st + uint(rnd() * float(span)), n - 1u); \
+    Light l = LIGHT; vec3 wi; float ds; vec3 E = lightAt(l, P, vec3(rnd2(), rnd()), wi, ds); if (dot(Ng, wi) <= 0.0) continue; vec3 c = E * evalBrdf(s, V, wi); float ph = lum(c); if (ph <= 0.0) continue; float w = ph * float(span); sum += w; if (rnd() * sum < w) { best = c / ph; bw = wi; bd = ds - l.b.w; } } } }
+vec3 direct(vec3 P, vec3 Ng, vec3 V, Surf s, int M) {
+    float sum = 0.0, bd = 0.0; vec3 best = vec3(0), bw = vec3(0); int cell = cellOf(P); PICK(big[j], g.bigLights, M) if (cell >= 0) { uint b0 = gridOff[cell]; PICK(lights[gridIdx[b0 + j]], gridOff[cell + 1] - b0, M) }
+    if (sum <= 0.0) return vec3(0); if (bd > 0.05 && occluded(P, bw, bd - 0.02)) return vec3(0); return best * sum;
+}
+vec3 sunlight(vec3 P, vec3 Ng, vec3 V, Surf s, bool first) {
+    vec3 S = g.sunDir.xyz, tx, ty; basis(S, tx, ty); vec2 u = rnd2(); float r = sqrt(u.x) * 0.0062, a = 6.2832 * u.y; vec3 L = normalize(S + tx * r * cos(a) + ty * r * sin(a)); if (dot(Ng, L) <= 0.0) return vec3(0);
+    Surf q = s; float wide = mix(GLOSSY, 0.11, g.lens.z); q.rough = max(s.rough, wide); q.coatRough = max(s.coatRough, wide); vec3 c = evalBrdf(q, V, L); if (lum(c) <= 0.0 || occluded(P, L, FAR)) return vec3(0); return c * g.sunColor.rgb * (first ? smokeShadow(P, L) : 1.0);
+}
+
+// Long soft lights outside the frame, seen only in reflections: they draw the highlights that run along the hulls.
+float strip(vec3 d, vec3 c, vec3 along, float len, float w) { c = normalize(c); vec3 n = normalize(cross(c, along)); return smoothstep(w * 1.7, w * 0.6, abs(dot(d, n))) * smoothstep(1.0 - len, 1.0 - len * 0.6, dot(d, c)); }
+vec3 studio(vec3 d) { float key = smoothstep(0.66, 0.99, dot(d, normalize(vec3(-0.30, 0.90, -0.30)))), side = smoothstep(0.70, 1.0, dot(d, normalize(vec3(0.75, 0.10, -0.65)))), low = smoothstep(0.74, 1.0, dot(d, normalize(vec3(-0.55, -0.55, -0.62)))); return vec3(0.80, 0.88, 1.0) * 1.9 * key * key + vec3(1.0, 0.80, 0.62) * 1.5 * side * side + vec3(0.62, 0.74, 1.0) * 1.2 * low * low + vec3(0.72, 0.86, 1.10) * 4.2 * strip(d, vec3(-0.35, 0.82, -0.45), vec3(0.3, 0.1, 1.0), 0.55, 0.10) + vec3(1.0, 0.56, 0.27) * 3.2 * strip(d, vec3(-0.85, -0.10, 0.45), vec3(0.1, 1.0, 0.2), 0.45, 0.08) + vec3(0.40, 0.66, 1.0) * 2.6 * strip(d, vec3(0.15, -0.75, -0.60), vec3(1.0, 0.0, 0.2), 0.50, 0.09) + vec3(1.0, 0.94, 0.86) * 3.0 * strip(d, vec3(0.55, 0.15, -0.85), vec3(0.2, 1.0, 0.1), 0.40, 0.06); }
+// Animation preview: plain grey models, white lasers, soft grey fireballs.
+float clayAlbedo(uint m, Inst I) { return (m == M_HERO || m == M_ACCENT) ? (m == M_ACCENT ? 0.45 : I.color.r > 0.9 ? 0.95 : 0.70) : m == M_GLOW ? 1.05 : m == M_SHELL && I.team == 0u && I.p0 < 5.0 ? 0.40 : m == M_BOLT ? 1.6 : m == M_ENGINE || m == M_LAMP || m == M_EYE || m == M_REACTOR ? 1.3 : m == M_GLASS || m == M_DARK || m == M_SCORCHED ? 0.10 : I.team == 1u ? 0.26 : 0.52; }
+
+void saveVeil(uint pi) { for (uint k = 0u; k < 3u; k++) aux[pi * 5u + 2u + k] += vec4(gVeil[k * 4u], gVeil[k * 4u + 1u], gVeil[k * 4u + 2u], gVeil[k * 4u + 3u]); }
+
+// The canopy glass, for camera rays: clear, with a faint mirror image of the cockpit, a thin haze that lights up against the sun, and a black band where it is bonded to the frame.
+// Mask 8 holds the panes; no other ray looks at them.
+void canopy(vec3 o, vec3 d, float tmax, float time, inout vec3 L, inout vec3 T) {
+    rayQueryEXT q; rayQueryInitializeEXT(q, tlas, gl_RayFlagsOpaqueEXT, 8, o, 0.02, d, min(tmax, 12.0)); while (rayQueryProceedEXT(q)) {} if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return;
+    Inst I = insts[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)]; uint k = I.idx + uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)) * 3u; vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true); Vtx A = verts[indices[k] + I.vtx], B = verts[indices[k + 1u] + I.vtx], C = verts[indices[k + 2u] + I.vtx]; vec3 w = vec3(1.0 - bc.x - bc.y, bc), p = A.p * w.x + B.p * w.y + C.p * w.z;
+    vec3 N = normalize(transpose(mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true))) * (unpackN(A.n) * w.x + unpackN(B.n) * w.y + unpackN(C.n) * w.z)); if (dot(N, d) > 0.0) N = -N; float edge = A.uv.y * w.x + B.uv.y * w.y + C.uv.y * w.z, c = clamp(-dot(N, d), 0.0, 1.0), F = 0.075 + 0.80 * pow(1.0 - c, 5.0), band = 1.0 - smoothstep(0.030, 0.046, edge); vec3 P = o + d * rayQueryGetIntersectionTEXT(q, true) + N * 0.003, R = reflect(d, N), m = vec3(0);
+    rayQueryEXT h; rayQueryInitializeEXT(h, tlas, gl_RayFlagsOpaqueEXT, 0xf7, P, 0.0, R, FAR); while (rayQueryProceedEXT(h)) {}
+    if (rayQueryGetIntersectionTypeEXT(h, true) == gl_RayQueryCommittedIntersectionNoneEXT) { float op; m = sky(R, op) + studio(R) * 0.30; }
+    else { Inst J = insts[rayQueryGetIntersectionInstanceCustomIndexEXT(h, true)]; uint r = uint(rayQueryGetIntersectionPrimitiveIndexEXT(h, true)), n = J.idx + r * 3u; bc = rayQueryGetIntersectionBarycentricsEXT(h, true); A = verts[indices[n] + J.vtx]; B = verts[indices[n + 1u] + J.vtx]; C = verts[indices[n + 2u] + J.vtx]; w = vec3(1.0 - bc.x - bc.y, bc); mat3 nm = transpose(mat3(rayQueryGetIntersectionWorldToObjectEXT(h, true))); vec3 nO = normalize(unpackN(A.n) * w.x + unpackN(B.n) * w.y + unpackN(C.n) * w.z); mat4x3 o2w = rayQueryGetIntersectionObjectToWorldEXT(h, true);
+        gTone = A.uv.x; gEdge = 0.0; Surf s = surface(triMat[J.tri + r], J, A.p * w.x + B.p * w.y + C.p * w.z, nO, normalize(nm * nO), mat3(normalize(o2w[0]), normalize(o2w[1]), normalize(o2w[2])), -R, 1.0, time); m = (triMat[J.tri + r] == M_HUD ? vec3(0) : min(s.emit, vec3(4.0)) * 0.22) + s.base * 0.10; }
+    // Only a smooth haze: separate specks lit by the sun read as snow.
+    float film = 0.7 + 0.6 * smoothstep(0.35, 0.70, noiseTex3(p * 0.45).r) + 0.8 * (1.0 - smoothstep(0.03, 0.14, edge)), mu = max(dot(d, g.sunDir.xyz), 0.0);
+    vec3 dust = vec3(0.0016, 0.0018, 0.0021); if (!occluded(P - N * 0.006, g.sunDir.xyz, FAR)) dust += g.sunColor.rgb * (0.0006 + 0.0035 * pow(mu, 10.0));
+    L += T * (1.0 - band) * (m * F + dust * film); T *= vec3(0.90, 0.945, 0.94) * (1.0 - F) * (1.0 - 0.02 * film) * mix(1.0, 0.012, band);
+}
+
+void main() {
+    for (int k = 0; k < VEIL; k++) gVeil[k] = 0.0;
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= pc.width || px.y >= pc.height) return; uint pi = px.y * pc.width + px.x;
+    rs = pcg3(uvec3(px, pc.frame * 1024u + pc.slice)).x; Slice sl = slices[pc.slice]; gTau = sl.tau;
+    vec2 j = rnd2(); j = vec2(j.x < 0.5 ? sqrt(2.0 * j.x) - 1.0 : 1.0 - sqrt(2.0 - 2.0 * j.x), j.y < 0.5 ? sqrt(2.0 * j.y) - 1.0 : 1.0 - sqrt(2.0 - 2.0 * j.y)) * 0.75;  // tent filter
+    vec2 ndc = (vec2(px) + 0.5 + j) / vec2(pc.width, pc.height) * 2.0 - 1.0; ndc.y = -ndc.y; float asp = float(pc.width) / float(pc.height);
+    // The world is seen by a camera at a random time in the slice; the hero by the slice midpoint, which keeps it sharp.
+    float ct = rnd(); vec3 o = mix(sl.c0.pos, sl.c1.pos, ct), d = normalize(mix(sl.c0.fwd, sl.c1.fwd, ct) + mix(sl.c0.right, sl.c1.right, ct) * ndc.x * asp * sl.c0.tanHalf + mix(sl.c0.up, sl.c1.up, ct) * ndc.y * sl.c0.tanHalf);
+    vec3 oc = sl.mid.pos, dc = normalize(sl.mid.fwd + sl.mid.right * ndc.x * asp * sl.mid.tanHalf + sl.mid.up * ndc.y * sl.mid.tanHalf);
+
+    { // A real lens: rays leave from a point on the aperture and meet at the focus distance. Tall oval aperture, as in anamorphic glass.
+        float a = 6.2832 * rnd(), r = sqrt(rnd()) * g.lens.x; vec2 k = vec2(cos(a) * 0.62, sin(a)) * r; vec3 fw = normalize(mix(sl.c0.fwd, sl.c1.fwd, ct)), of = mix(sl.c0.right, sl.c1.right, ct) * k.x + mix(sl.c0.up, sl.c1.up, ct) * k.y, F = o + d * (g.lens.y / max(dot(d, fw), 0.1)); o += of; d = normalize(F - o);
+        of = sl.mid.right * k.x + sl.mid.up * k.y; F = oc + dc * (g.lens.y / max(dot(dc, sl.mid.fwd), 0.1)); oc += of; dc = normalize(F - oc); }
+
+    vec3 L = vec3(0), T = vec3(1); bool glossy = true; vec3 aAlb = vec3(0), aN = vec3(0); float aDepth = FAR, travelled = 0.0, open = 0.0, cover = 0.0; vec3 tone = vec3(0);
+    for (int b = 0; b < 4;) {
+        rayQueryEXT q; bool first = b == 0; rayQueryInitializeEXT(q, tlas, gl_RayFlagsOpaqueEXT, first ? 1 : 0xf7, o, first ? 0.15 : 0.0, d, FAR); while (rayQueryProceedEXT(q)) {}
+        bool hit = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT; float t = hit ? rayQueryGetIntersectionTEXT(q, true) : FAR; uint ii = 0u, prim = 0u; vec2 bc = vec2(0); mat4x3 o2w, w2o;
+        if (hit) { ii = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true); prim = rayQueryGetIntersectionPrimitiveIndexEXT(q, true); bc = rayQueryGetIntersectionBarycentricsEXT(q, true); o2w = rayQueryGetIntersectionObjectToWorldEXT(q, true); w2o = rayQueryGetIntersectionWorldToObjectEXT(q, true); }
+        if (first) {
+            rayQueryEXT h; rayQueryInitializeEXT(h, tlas, gl_RayFlagsOpaqueEXT, 2, oc, 0.15, dc, t); while (rayQueryProceedEXT(h)) {}
+            if (rayQueryGetIntersectionTypeEXT(h, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+                hit = true; o = oc; d = dc; t = rayQueryGetIntersectionTEXT(h, true); ii = rayQueryGetIntersectionInstanceCustomIndexEXT(h, true); prim = rayQueryGetIntersectionPrimitiveIndexEXT(h, true); bc = rayQueryGetIntersectionBarycentricsEXT(h, true); o2w = rayQueryGetIntersectionObjectToWorldEXT(h, true); w2o = rayQueryGetIntersectionWorldToObjectEXT(h, true);
+            }
+        }
+        if (first && g.lens.z > 0.5 && pc.clay == 0u) canopy(oc, dc, t, sl.time, L, T);
+        vec3 nE = vec3(0); bool nS = false; if (glossy && g.nova.w > 0.0) nS = novaRay(o, d, t, nE);
+        if (glossy) { vec3 ex = exhaust(o, d, t, first ? oc : o, first ? dc : d), T0 = T; float cv; vec3 tn, Lv = vec3(0); march(o, d, t, first, Lv, T, cv, tn); L += first ? Lv : min(Lv, vec3(25.0) * T0); L += T0 * (ex + nE) * (1.0 - 0.7 * cv); if (first) { cover = cv; tone = tn + ex + nE; } }
+        if (pc.clay != 0u) {
+            float c = 0.42; if (!hit) { float op; c = 0.40 + 0.10 * lum(sky(d, op)); } else { uint mm = triMat[insts[ii].tri + prim]; Inst I = insts[ii]; uvec3 id = uvec3(indices[I.idx + prim * 3u], indices[I.idx + prim * 3u + 1u], indices[I.idx + prim * 3u + 2u]) + I.vtx; vec3 Ng = normalize(transpose(mat3(w2o)) * cross(verts[id.y].p - verts[id.x].p, verts[id.z].p - verts[id.x].p)); if (dot(Ng, d) > 0.0) Ng = -Ng; vec3 P = o + d * t + Ng * (0.01 + 2e-5 * t); float k = max(dot(Ng, g.sunDir.xyz), 0.0); if (k > 0.0 && occluded(P, g.sunDir.xyz, 3000.0)) k *= 0.15; float al = clayAlbedo(mm, I); if (al < 1.0) al *= 1.0 + 0.9 * verts[id.x].uv.x * (I.p0 < 5.0 ? 0.6 : 1.0); c = al > 1.0 ? al : al * (0.35 + 0.15 * Ng.y + 0.75 * k); c = mix(0.42, c, exp(-t / 9000.0)); aN = Ng; aDepth = t; }
+            if (nS) c = 1.2; c += 0.12 * lum(nE); c = c * (1.0 - cover) + cover * clamp(0.30 + 0.35 * lum(tone), 0.0, 1.1); accum[pi] += vec4(vec3(c), 1.0); aux[pi * 5u] += vec4(vec3(clamp(c, 0.0, 1.0)), aDepth); aux[pi * 5u + 1u] += vec4(aN, 0.0); saveVeil(pi); return;
+        }
+        if (T == vec3(0)) { if (first) aDepth = t; break; }
+        if (nS) { L += T * vec3(1.0, 0.92, 0.74) * (first ? 34.0 : 22.0); if (first) { aDepth = t; aAlb = vec3(1); } break; }
+        // Bounced light is darker below than above, and two soft lamps outside the frame give metal something to reflect.
+        if (!hit) { float op; vec3 c = sky(d, op); if (!first) c += vec3(0.10, 0.125, 0.19) * (0.10 + 0.55 * (0.5 + 0.5 * d.y)) + studio(normalize(d + clamp(1.0 - length(o) / 40.0, 0.0, 1.0) * o / 5.0)) * (length(o) < 40.0 ? mix(0.72, 0.10, g.lens.z) : 0.8) + op * 1.5 * nebula(d); if (first) { open = op * lum(T); aAlb = clamp(c, 0.0, 1.0); if (dot(d, g.sunDir.xyz) > g.sunColor.w) c += g.sunColor.rgb * 160.0 * op; } L += T * c; break; }
+
+        Inst I = insts[ii]; uvec3 id = uvec3(indices[I.idx + prim * 3u], indices[I.idx + prim * 3u + 1u], indices[I.idx + prim * 3u + 2u]) + I.vtx; Vtx A = verts[id.x], B = verts[id.y], C = verts[id.z]; vec3 w = vec3(1.0 - bc.x - bc.y, bc), p = A.p * w.x + B.p * w.y + C.p * w.z;
+        vec3 gO = cross(B.p - A.p, C.p - A.p), nO = normalize(unpackN(A.n) * w.x + unpackN(B.n) * w.y + unpackN(C.n) * w.z); mat3 nm = transpose(mat3(w2o)); vec3 Ng = normalize(nm * gO), N = normalize(nm * nO); if (dot(Ng, d) > 0.0) Ng = -Ng; if (dot(N, Ng) < 0.0) { N = -N; nO = -nO; }
+        vec3 V = -d, P = o + d * t; travelled += t; uint mat = triMat[I.tri + prim]; gTone = A.uv.x; gEdge = clamp(A.uv.y * (1.0 - bc.x - bc.y) + B.uv.y * bc.x + C.uv.y * bc.y, 0.0, 1.0); mat3 tw = mat3(normalize(o2w[0]), normalize(o2w[1]), normalize(o2w[2])); Surf s = surface(mat, I, p, nO, N, tw, V, travelled, sl.time);
+        if (dot(s.N, V) < 0.02) s.N = normalize(s.N + V * (0.03 - dot(s.N, V))); if (dot(s.Nc, V) < 0.02) s.Nc = normalize(s.Nc + V * (0.03 - dot(s.Nc, V))); P += Ng * (0.003 + 3e-5 * t);
+        vec3 em = s.emit + (glossy ? s.emitL : vec3(0)); L += first ? T * em : min(T * em, vec3(9.0)); if (first) { aAlb = clamp(s.base + em / (1.0 + em) + 0.02, 0.0, 1.0); aN = s.N; aDepth = travelled; }
+        if (b == 3) break; L += min(T * (direct(P, Ng, V, s, first ? 12 : 5) + sunlight(P, Ng, V, s, first)), vec3(first ? 60.0 : 6.0));
+
+        // Choose one lobe: clearcoat, base specular or diffuse.
+        float fc = coatF(s, max(dot(s.Nc, V), 0.0)); vec3 f0 = mix(vec3(0.04), s.base, s.metal), Fb = schlick(f0, max(dot(s.N, V), 0.0)), df = s.base * (1.0 - s.metal);
+        float wc = max(fc, s.coat > 0.0 ? 0.12 : 0.0), wsp = (1.0 - fc) * lum(Fb), wd = (1.0 - fc) * lum(df) * (1.0 - lum(Fb)), tot = wc + wsp + wd; if (tot < 1e-5) break; float r = rnd() * tot; vec3 tx, ty;
+        if (r < wc + wsp) {
+            bool ct2 = r < wc; vec3 n = ct2 ? s.Nc : s.N; float rg = ct2 ? s.coatRough : s.rough, a = max(rg * rg, 1e-4); if (b > 0) a = max(a, 0.01); basis(n, tx, ty); vec3 v = vec3(dot(V, tx), dot(V, ty), max(dot(V, n), 0.01)), h = sampleVNDF(v, a, rnd2()), l = reflect(-v, h); if (l.z <= 0.0) break;
+            vec3 F = ct2 ? vec3(coatF(s, dot(v, h))) : (1.0 - fc) * schlick(f0, dot(v, h)); T *= F * smithG1(l.z, a) * tot / (ct2 ? wc : wsp); d = tx * l.x + ty * l.y + n * l.z; glossy = rg < GLOSSY;
+        } else { basis(s.N, tx, ty); vec2 u = rnd2(); float q2 = sqrt(u.x), ph = 6.2832 * u.y; d = normalize(tx * q2 * cos(ph) + ty * q2 * sin(ph) + s.N * sqrt(1.0 - u.x)); T *= (1.0 - fc) * df * (1.0 - Fb) * tot / wd; glossy = false; }
+        if (dot(d, Ng) <= 0.0) break; o = P; b++; float m = max(T.x, max(T.y, T.z)); if (b > 1) { float k = clamp(m * 1.6, 0.06, 1.0); if (rnd() > k) break; T /= k; }
+    }
+    if (any(isnan(L)) || any(isinf(L))) L = vec3(0); aAlb = mix(aAlb, clamp(tone / (1.0 + tone), 0.0, 1.0), cover); aN *= 1.0 - cover;
+    accum[pi] += vec4(L, open); aux[pi * 5u] += vec4(aAlb, aDepth); aux[pi * 5u + 1u] += vec4(aN, 0.0); saveVeil(pi);
+}

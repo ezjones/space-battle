@@ -1,0 +1,96 @@
+// Procedural PBR materials. Ids mirror enum Mat in src/mesh.h. All patterns live in object space, in metres.
+const uint M_HERO=0, M_HULL=1, M_DARK=2, M_GLASS=3, M_ENGINE=4, M_BOLT=5, M_WINDOW=6, M_LAMP=7, M_SCORCHED=8, M_REACTOR=9, M_EYE=10, M_TRIM=11, M_BAY=12, M_SHELL=13, M_GLOW=14, M_ACCENT=15, M_HELMET=16, M_VISOR=17, M_SUIT=18, M_PAD=19, M_PANEL=20, M_SCREEN=21, M_HUD=22, M_FRAME=23, M_LED=24, M_READOUT=25;
+
+struct Surf { vec3 N, Nc; vec3 base; float rough, metal, coat, coatRough; vec3 emit; /* seen by every ray */ vec3 emitL; /* also in the light lists: camera and glossy rays only */ };
+
+
+// Irregular plating: splits a square cell into rectangles. Returns distance to the seam, the panel's random numbers and its slope.
+float plates(vec2 q, float S, uint seed, out vec3 id, out vec2 toSeam) {
+    vec2 c = floor(q / S), lo = c * S, hi = lo + S; ivec3 key = ivec3(ivec2(c), int(seed));
+    for (int i = 0; i < 5; i++) { vec3 h = hash33(key + ivec3(0, 0, i * 7919)); if (i > 1 && h.z < 0.22 * float(i)) break; vec2 s = hi - lo; float f = mix(0.28, 0.72, h.y); if (h.x < (s.x > s.y ? 0.85 : 0.15)) { float m = mix(lo.x, hi.x, f); if (q.x < m) { hi.x = m; key.x = key.x * 2 + 101; } else { lo.x = m; key.x = key.x * 2 + 102; } } else { float m = mix(lo.y, hi.y, f); if (q.y < m) { hi.y = m; key.y = key.y * 2 + 103; } else { lo.y = m; key.y = key.y * 2 + 104; } } }
+    id = hash33(key + 31); vec2 a = q - lo, b = hi - q, m = min(a, b); toSeam = m.x < m.y ? vec2(a.x < b.x ? -1 : 1, 0) : vec2(0, a.y < b.y ? -1 : 1); return min(m.x, m.y);
+}
+float gEdge = 0.0;  // 1 on the rims of close-up plates
+float gTone = 0.0;  // per-plate lightness from the mesh
+// Cockpit and pilot, seen from half a metre away.
+float bar(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x)); }
+void interior(uint mat, vec3 p, vec2 q, vec3 U, vec3 W, vec3 N, mat3 toWorld, uint sd, float foot, float time, inout Surf s) {
+    vec4 a = noiseTex3(p * 1.7), b = noiseTex3(p * 6.0 + 0.3), c = noiseTex3(p * 19.0 + 0.7); float w = max(0.0006, foot * 0.6);
+    if (mat == M_HELMET) {  // black lacquer, deep enough to mirror the battle, with satin bands and fine scuffs
+        float ax = abs(p.x), st = bar(ax, 0.0165, 0.0205, w) + bar(abs(p.z + 0.075 + 0.35 * abs(p.y)), 0.0, 0.0045, w) * step(0.05, ax), scuff = smoothstep(0.66, 0.80, b.b * 0.5 + c.a * 0.5), dirt = smoothstep(0.50, 0.85, a.r * 0.6 + b.g * 0.4);
+        s.base = mix(vec3(0.010, 0.010, 0.012), vec3(0.085, 0.088, 0.095), clamp(st + scuff * 0.45, 0.0, 1.0)); s.rough = 0.24 + 0.25 * scuff + 0.15 * st; s.coat = 1.0 - 0.7 * scuff - 0.5 * min(st, 1.0); s.coatRough = 0.03 + 0.09 * dirt; s.N = normalize(N + toWorld * ((c.rga - 0.5) * 0.02 + (b.rga - 0.5) * 0.012));
+    } else if (mat == M_VISOR) {  // smoked mirror
+        float sm = smoothstep(0.55, 0.85, a.g * 0.5 + b.r * 0.5); s.base = vec3(0.34, 0.35, 0.38); s.metal = 1.0; s.rough = 0.03 + 0.05 * sm; s.coat = 1.0; s.coatRough = 0.02; }
+    else if (mat == M_SUIT) {  // black leather: soft creases, fine grain, shine on the ridges
+        float f = 1.0 - smoothstep(0.0008, 0.0022, foot), fold = a.r * 0.55 + b.g * 0.45; vec4 d = noiseTex3(p * 46.0); s.base = vec3(0.024, 0.023, 0.023) * (0.7 + 0.7 * b.r); s.rough = clamp(0.30 + 0.22 * c.r + 0.16 * (0.5 - fold), 0.2, 0.7); s.coat = 0.35; s.coatRough = 0.30 + 0.15 * b.a;
+        s.N = normalize(N + toWorld * ((a.rgb - 0.5) * 0.85 + (b.rga - 0.5) * 0.60 + (c.rga - 0.5) * 0.18 + (d.rga - 0.5) * 0.16 * f)); s.Nc = s.N; }
+    else if (mat == M_PAD) { s.base = vec3(0.022, 0.022, 0.024) * (0.7 + 0.6 * b.r); s.rough = 0.42 + 0.25 * c.r; s.N = normalize(N + toWorld * ((c.rga - 0.5) * 0.22 + (b.rga - 0.5) * 0.08)); }
+    else if (mat == M_PANEL) { vec3 id; vec2 e; float d = plates(q, 0.24, sd, id, e), seam = 1.0 - smoothstep(0.0012, 0.0012 + 2.0 * w, d), wear = smoothstep(0.60, 0.72, b.b * 0.6 + c.g * 0.4), al = e.x != 0.0 ? q.y : q.x, sc = 1.0 - smoothstep(0.0024, 0.0024 + w, length(vec2((fract(al / 0.06) - 0.5) * 0.06, d - 0.010)));
+        s.base = mix(vec3(0.058, 0.064, 0.072) * (0.7 + 0.6 * id.x), vec3(0.34), max(wear * 0.55, sc * 0.6)) * (1.0 - 0.8 * seam); s.metal = 0.55 + 0.4 * wear; s.rough = 0.40 + 0.22 * a.r - 0.1 * wear; s.N = normalize(N + toWorld * ((U * e.x + W * e.y) * seam * 0.5 + (c.rga - 0.5) * 0.05)); }
+    else if (mat == M_LED || mat == M_READOUT) {
+        int id = int(gTone + 0.5), k = id % 4; vec3 col = k == 0 ? vec3(1.0, 0.40, 0.06) : k == 1 ? vec3(1.0, 0.07, 0.04) : k == 2 ? vec3(0.16, 0.72, 1.0) : vec3(0.75, 0.88, 1.0); s.base = vec3(0.012); s.rough = 0.15; s.coat = 0.6; s.coatRough = 0.04;
+        if (mat == M_LED) s.emit = col * 2.6 * (id < 4 ? 1.0 : 0.12 + 0.88 * step(0.45, fract(time * (0.7 + 0.13 * float(id % 5)) + float(id) * 0.37)));
+        else {  // lines of figures or a running trace
+            float L = 0.0, b2 = max(w, 0.0005); vec2 g2 = q / vec2(0.0045, 0.0100); vec3 h = hash33(ivec3(int(floor(g2.x)), int(floor(g2.y)), id)), hr = hash33(ivec3(id, int(floor(g2.y)), int(floor(time * 1.5 + float(id))))); float ln = bar(fract(g2.y) * 0.0100, 0.0025, 0.0072, b2);
+            if (id % 3 != 2) L = ln * step(0.30, h.x) * (0.45 + 0.75 * h.y) * step(0.18, hr.y) * (k == 3 ? 0.55 : 1.0); else { float y = 0.013 * sin(q.x * 95.0 + time * 6.0) + 0.006 * sin(q.x * 260.0 - time * 9.0), v = mod(q.y + 0.03, 0.06) - 0.03; L = 1.0 - smoothstep(0.0008, 0.0008 + 2.0 * b2, abs(v - y)) + 0.12 * step(0.88, fract(q.x / 0.012)); }
+            s.emit = col * (L * 1.7 + 0.035); } }
+    else if (mat == M_FRAME) { float wear = smoothstep(0.62, 0.74, b.b * 0.55 + c.g * 0.45); s.base = mix(vec3(0.034, 0.036, 0.040) * (0.75 + 0.5 * a.r), vec3(0.30, 0.30, 0.31), wear * 0.5); s.metal = 0.6 + 0.35 * wear; s.rough = 0.36 + 0.18 * b.r; s.coat = 0.25; s.coatRough = 0.26; s.N = normalize(N + toWorld * ((c.rga - 0.5) * 0.05)); }
+    else if (mat == M_SCREEN) {  // left: systems, middle: radar, right: weapons
+        float id = floor(p.x / 0.27 + 0.5); vec2 u = vec2((p.x - 0.27 * id) / 0.108, (p.y - 1.56) / 0.070); float px = max(0.012, foot / 0.108), L = 0.0; vec3 cy = vec3(0.16, 0.72, 1.0), am = vec3(1.0, 0.42, 0.08), col = cy;
+        if (id == 0.0) { vec2 v = u * vec2(1.42, 1.0) * 1.05; float r = length(v), an = atan(v.y, v.x), sw = fract((an + time * 2.4) / 6.2832); L = (1.0 - smoothstep(px, 2.0 * px, abs(fract(r * 3.0 + 0.5) - 0.5) / 3.0)) * step(r, 1.03) * 0.5 + step(r, 1.0) * (0.10 + 0.55 * pow(sw, 6.0)) + step(r, 1.0) * (1.0 - smoothstep(px, 2.0 * px, min(abs(v.x), abs(v.y)))) * 0.25; for (int i = 0; i < 11; i++) { vec3 h = hash33(ivec3(i, 7, int(floor(time * 0.7 + float(i) * 0.37)))); vec2 bp = (h.xy * 2.0 - 1.0) * 0.72; float dd = length(v - bp); if (dd < 0.055) { L = 1.8; col = h.z > 0.25 ? am : cy; } } }
+        else { float row = floor((u.y + 1.0) * 6.0), fy = fract((u.y + 1.0) * 6.0); vec3 h = hash33(ivec3(int(row), int(id) + 5, int(floor(time * (1.0 + fract(row * 0.37) * 3.0))))); float len = id < 0.0 ? mix(0.2, 0.95, h.x) : mix(0.35, 0.9, hash33(ivec3(int(row), 3, 3)).x); L = step(abs(u.x), 0.92) * step((u.x + 0.92) / 1.84, len) * bar(fy, 0.25, 0.72, 0.08) * (id < 0.0 ? 0.9 : step(0.25, fract(u.x * 11.0 + h.y)) * 0.8); if (mod(row, 4.0) == 1.0) col = am; if (id > 0.0 && row > 6.0) { float wv = 0.12 * sin(u.x * 9.0 + time * 7.0) + 0.10 * sin(u.x * 23.0 - time * 11.0) + 0.55; L = 1.0 - smoothstep(px * 1.5, px * 3.0, abs(u.y - wv)); col = cy; } }
+        s.base = vec3(0.01); s.rough = 0.12; s.coat = 0.6; s.coatRough = 0.03; s.emit = (col * L * 2.6 + cy * 0.05) * step(abs(u.x), 0.98) * step(abs(u.y), 0.98); }
+    else { s.base = vec3(0.02); s.emit = vec3(0.20, 0.78, 1.0) * 3.0; }
+}
+Surf surface(uint mat, Inst I, vec3 p0, vec3 nO, vec3 N, mat3 toWorld, vec3 V, float dist, float time) {
+    Surf s; s.N = s.Nc = N; s.base = vec3(0.3); s.rough = 0.5; s.metal = 0.0; s.coat = 0.0; s.coatRough = 0.1; s.emit = s.emitL = vec3(0); vec3 p = p0 * I.scale, an = abs(nO); float foot = dist * g.pixel;
+    vec3 U = an.y > max(an.x, an.z) ? vec3(1, 0, 0) : an.x > an.z ? vec3(0, 0, 1) : vec3(1, 0, 0), W = an.y > max(an.x, an.z) ? vec3(0, 0, 1) : vec3(0, 1, 0); vec2 q = vec2(dot(p, U), dot(p, W)); uint sd = I.seed * 31u + uint(an.y > max(an.x, an.z) ? 1 : an.x > an.z ? 2 : 3); vec3 ofs = vec3(float(I.seed & 63u) * 0.13);
+    float S = max(I.p0, 0.5); bool sleek = mat == M_SHELL || mat == M_HERO || mat == M_ACCENT; if (sleek) S *= I.p0 < 5.0 ? 3.6 : 2.4; vec4 n1 = noiseTex3(p / (S * 6.0) + ofs), n2 = noiseTex3(p / (S * 1.3) + ofs);
+    if (mat == M_HULL || mat == M_TRIM || sleek) {
+        vec3 id, id2; vec2 e, e2; float a = plates(q, S, sd, id, e), b = plates(q + 3.7, S * 0.27, sd + 9u, id2, e2), w = max(S * 0.007, foot * 0.7), w2 = max(S * 0.0035, foot * 0.7), k = min(1.0, S * 0.010 / w), k2 = min(1.0, S * 0.004 / w2) * step(0.45, id.y);
+        float seam = (1.0 - smoothstep(w * 0.4, w * 1.4, a)) * k, seam2 = (1.0 - smoothstep(w2 * 0.4, w2 * 1.4, b)) * k2, bev = (1.0 - smoothstep(w * 1.2, w * 4.0, a)) * k; vec3 slope = (U * e.x + W * e.y) * (seam * 0.55 + bev * 0.12) + (U * e2.x + W * e2.y) * seam2 * 0.35 + (hash33(ivec3(id * 977.0)) - 0.5) * 0.022 + (n2.rga - 0.5) * 0.035;
+        s.N = normalize(N + toWorld * slope); float streak = noiseTex3(vec3(p.x, p.y, p.z * 0.10) / (S * 0.8) + ofs).r, grime = smoothstep(0.42, 0.78, n1.r * 0.6 + streak * 0.55), wear = smoothstep(0.62, 0.74, n2.b * 0.55 + n2.a * 0.5 + bev * 0.20 + seam * 0.1);
+        if (sleek && I.p0 < 5.0) {  // fighters: painted metal that has seen use
+            vec4 a3 = noiseTex3(p * 0.42 + ofs), b3 = noiseTex3(p * 1.9 + ofs.yzx), c3 = noiseTex3(p * 6.5 + ofs); float brush = noiseTex3(vec3(p.xy * 5.0, p.z * 0.16) + ofs).a, drag = noiseTex3(vec3(p.xy * 1.1, p.z * 0.07) + ofs).r, smudge = a3.r * 0.5 + b3.g * 0.5, fine = clamp(1.3 - foot * 90.0, 0.0, 1.0);
+            float dirt = clamp(smoothstep(0.44, 0.70, drag * 0.65 + b3.b * 0.35) * 0.75 + 0.55 * (1.0 - smoothstep(0.0, 0.10, a)) + 0.35 * gEdge * smoothstep(0.62, 0.45, b3.r), 0.0, 1.0), score = smoothstep(0.60, 0.72, noiseTex3(vec3(p.xy * 0.55, p.z * 0.11) + ofs.zxy).b * 0.7 + b3.a * 0.3);
+            float bare = clamp(smoothstep(0.50, 0.62, gEdge * 0.30 + b3.b * 0.36 + c3.r * 0.26 - 0.02) + 0.55 * smoothstep(0.66, 0.74, brush * 0.7 + c3.g * 0.3) * fine, 0.0, 1.0);
+            // Rivets along the painted-on joints.
+            float al = e.x != 0.0 ? q.y : q.x, rv = length(vec2((fract(al / 0.17) - 0.5) * 0.17, a - 0.055)), riv = (1.0 - smoothstep(0.011, 0.016, rv)) * fine, rim = (1.0 - smoothstep(0.016, 0.026, rv)) * fine;
+            vec3 paint = mat == M_HERO ? vec3(0.34, 0.352, 0.375) : mat == M_ACCENT ? I.color * 0.72 : I.team == 1u ? I.color * 0.55 : vec3(0.095, 0.102, 0.115); paint *= (0.80 + 0.34 * id.x) * max(0.15, 1.0 + 1.3 * gTone) * (0.74 + 0.52 * smudge); paint = mix(paint, vec3(lum(paint)) * vec3(1.06, 1.0, 0.90), 0.35 * a3.g);
+            float hot = smoothstep(-4.6, -6.6, p.z) * (I.team == 1u ? 0.0 : 1.0); vec3 temper = mix(vec3(0.46, 0.33, 0.20), vec3(0.20, 0.22, 0.34), smoothstep(0.3, 0.7, hot + 0.5 * (b3.r - 0.5)));
+            s.base = mix(paint, vec3(0.56, 0.55, 0.53) * (0.75 + 0.5 * brush), bare); s.base = mix(s.base, temper, 0.55 * hot); s.base *= (1.0 - 0.50 * dirt) * (1.0 - 0.72 * score) * (1.0 - 0.70 * seam) * (1.0 - 0.45 * rim * (1.0 - riv));
+            s.metal = clamp(mix(mat == M_HERO ? 0.80 : mat == M_ACCENT ? 0.40 : 0.88, 1.0, max(bare, 0.7 * hot)) - 0.08 * dirt - 0.20 * score, 0.0, 1.0); s.rough = clamp(mix(0.23 + 0.20 * smudge + 0.16 * id.y * id.y, 0.18 + 0.18 * brush, bare) + 0.13 * dirt + 0.28 * score, 0.08, 0.85);
+            vec3 bump = (U * e.x + W * e.y) * (seam * 0.5 + bev * 0.10) + (hash33(ivec3(id * 977.0)) - 0.5) * 0.085 + (a3.rgb - 0.5) * 0.06 + (b3.rga - 0.5) * 0.045 + vec3((brush - 0.5) * 0.10, (brush - 0.5) * 0.10, 0.0) * fine + (c3.rgb - 0.5) * 0.05 * fine; if (rim > 0.0) bump += (U * ((fract(al / 0.17) - 0.5) * (e.x != 0.0 ? 0.0 : 1.0)) + W * ((fract(al / 0.17) - 0.5) * (e.x != 0.0 ? 1.0 : 0.0))) * 5.0 * rim;
+            // Some plates are bare polished metal: near mirrors that pick up the planet, the lasers and the fire.
+            float pol = (mat == M_ACCENT ? 0.0 : step(0.90, id.z)) * (1.0 - score) * (1.0 - 0.7 * dirt); s.base = mix(s.base, vec3(0.50, 0.52, 0.56) * (0.85 + 0.3 * brush) * (1.0 - 0.7 * seam), pol); s.metal = mix(s.metal, 1.0, pol); s.rough = mix(s.rough, 0.15 + 0.14 * smudge, pol); bump *= 1.0 - 0.6 * pol;
+            s.N = normalize(N + toWorld * bump); s.coat = 0.38 * (1.0 - bare) * (1.0 - 0.6 * dirt) * (1.0 - score); s.coatRough = 0.14 + 0.18 * smudge;
+        } else if (sleek) {  // clean ceramic plates: wide, quiet panels with a satin coat, only lightly worn
+            s.N = normalize(N + toWorld * ((U * e.x + W * e.y) * (seam * 0.45 + bev * 0.10) + (hash33(ivec3(id * 977.0)) - 0.5) * 0.045)); bool small = I.p0 < 5.0; vec3 c = mat == M_HERO ? vec3(0.60, 0.62, 0.65) : mat == M_ACCENT ? (small ? I.color : I.team == 1u ? vec3(0.30, 0.03, 0.02) : vec3(0.05, 0.20, 0.48)) : small ? (I.team == 1u ? I.color * 0.55 : vec3(0.10, 0.108, 0.125)) : I.color * (I.team == 1u ? 0.60 : 0.95);
+            c *= 0.88 + 0.22 * id.x; c *= max(0.1, 1.0 + gTone); if (mat == M_SHELL && id.z > 0.90) c *= 0.6; float soot = small ? smoothstep(-4.2, -6.4, p.z) * 0.6 : 0.0; c *= (1.0 - 0.22 * grime) * (1.0 - soot) * (1.0 - (small ? 0.60 : 0.82) * seam); float chip = wear * smoothstep(0.55, 0.75, n1.g + 0.10) * (small ? 0.25 : 0.7); s.base = mix(c, vec3(0.45, 0.45, 0.46), chip); s.metal = mix(mat == M_SHELL ? 0.85 : 0.60, 1.0, chip); s.rough = 0.15 + 0.24 * id.y * id.y + 0.18 * grime; s.coat = 0.85 * (1.0 - chip) * (1.0 - soot); s.coatRough = 0.09 + 0.16 * grime;
+            if (S > 20.0) {  // thin bands of windows on the big hulls
+                // Lit decks: broken lines at even heights. Their width never drops below a pixel, so they stay crisp from any distance.
+                float rs = floor(q.y / 23.0), rc = abs(fract(q.y / 23.0) - 0.5) * 23.0, hw = max(0.75, foot * 0.75), ln = (1.0 - smoothstep(hw * 0.55, hw, rc)) * min(1.0, 0.75 / hw * 1.5); vec3 h = hash33(ivec3(int(floor(q.x / 74.0 + 13.0 * fract(rs * 0.37))), int(rs), int(sd) + 5)); float tick = mix(step(0.28, fract(q.x / 4.2)), 0.7, clamp(foot / 1.2 - 0.3, 0.0, 1.0));
+                if (an.y < 0.93) { vec3 wc = I.team == 1u ? mix(vec3(1.0, 0.24, 0.07), vec3(1.0, 0.62, 0.34), h.y) : mix(vec3(1.0, 0.84, 0.62), vec3(0.62, 0.86, 1.0), h.y); s.emit = wc * (ln * tick * step(h.x, I.team == 1u ? 0.15 : 0.42) * (0.5 + h.z)) * 5.5; }
+                if (id2.z > 0.975 && seam2 > 0.0) s.emit += clamp(1.4 - foot * 2.0, 0.0, 1.0) * (I.team == 1u ? vec3(1.0, 0.10, 0.03) : vec3(0.20, 0.65, 1.0)) * seam2 * 6.0;
+            }
+        } else if (mat == M_TRIM) { s.base = vec3(0.56, 0.54, 0.52) * (0.8 + 0.3 * n2.r) * (1.0 - 0.6 * seam); s.metal = 1.0; s.rough = 0.10 + 0.22 * grime; }
+        else {
+            float v = 0.62 + 0.62 * id.x; vec3 c = I.color * v; if (id.z > 0.93) c = mix(c, I.team == 1u ? vec3(0.22, 0.022, 0.016) : vec3(0.06, 0.14, 0.34), 0.85); c *= 1.0 - 0.5 * grime; c *= 1.0 - 0.8 * seam - 0.5 * seam2; s.base = mix(c, vec3(0.45, 0.44, 0.42), wear * 0.7); s.metal = mix(0.80, 1.0, wear); s.rough = clamp(0.30 + 0.34 * (id.y - 0.4) + 0.2 * grime - 0.1 * wear, 0.24, 0.85);
+            if (S > 8.0 && an.y < 0.8) {  // decks of small lit windows give the big ships their scale
+                vec2 cs = vec2(2.6, 4.2); if (id.z < (I.team == 1u ? 0.13 : 0.26) && a > 1.2) { vec2 cc = floor(q / cs), f = fract(q / cs); vec3 h = hash33(ivec3(ivec2(cc), int(sd) + 5)); float box = step(0.22, f.x) * step(f.x, 0.78) * step(0.30, f.y) * step(f.y, 0.58), avg = clamp(foot / 1.6 - 0.4, 0.0, 1.0); vec3 wc = I.team == 1u ? mix(vec3(1.0, 0.30, 0.08), vec3(1.0, 0.55, 0.22), h.y) : mix(vec3(1.0, 0.78, 0.50), vec3(0.65, 0.85, 1.0), h.y); s.emit = wc * mix(box * step(h.x, 0.55) * (0.6 + h.z), 0.157 * 0.55, avg) * 4.5; if (box > 0.5) { s.base *= 0.2; s.rough = 0.15; } }
+            }
+        }
+    } else if (mat == M_DARK) { s.base = vec3(0.075, 0.077, 0.085) * (0.6 + 0.8 * n2.r); s.metal = 0.85; s.rough = 0.36 + 0.35 * n1.r; s.N = normalize(N + toWorld * (n2.rga - 0.5) * 0.10); }
+    else if (mat == M_GLASS) { s.base = vec3(0.105, 0.082, 0.058); s.metal = 1.0; s.rough = 0.09; s.coat = 1.0; s.coatRough = 0.02; s.emit = vec3(0.02, 0.10, 0.16) * 0.12; s.base += vec3(0.05, 0.03, 0.008) * pow(1.0 - max(dot(N, V), 0.0), 2.0); }
+    else if (mat == M_ENGINE) { vec3 c = I.team == 1u ? vec3(1.0, 0.27, 0.07) : vec3(0.28, 0.58, 1.0); s.base = vec3(0.02); s.emitL = mix(c, vec3(1.0), 0.55) * 34.0; }
+    else if (mat == M_BOLT) { float f = max(dot(N, V), 0.0); s.base = vec3(0); s.emitL = mix(I.color, vec3(1.0), 0.50 * pow(f, 5.0)) * 42.0; }
+    else if (mat == M_WINDOW) { vec2 cs = vec2(1.9, 2.6) * (S > 14.0 ? 1.0 : 0.8), f = fract(q / cs); vec3 h = hash33(ivec3(ivec2(floor(q / cs)), int(sd))); float box = step(0.12, f.x) * step(f.x, 0.88) * step(0.25, f.y) * step(f.y, 0.75), avg = clamp(foot / 1.2 - 0.4, 0.0, 1.0); vec3 wc = I.team == 1u ? mix(vec3(1.0, 0.28, 0.07), vec3(1.0, 0.60, 0.25), h.y) : mix(vec3(1.0, 0.80, 0.52), vec3(0.60, 0.84, 1.0), h.y); s.base = I.color * 0.5; s.metal = 0.6; s.rough = 0.4; s.emit = an.y > 0.8 ? vec3(0) : wc * mix(box * step(h.x, 0.6) * (0.4 + h.z), 0.38 * 0.45, avg) * 4.5; }
+    else if (mat == M_GLOW) { vec3 c = I.team == 1u ? vec3(1.0, 0.085, 0.025) : vec3(0.10, 0.58, 1.0); s.base = vec3(0.02); s.emit = mix(c, vec3(1.0), 0.12) * (I.p0 < 5.0 ? 9.0 : I.p0 < 15.0 ? 4.2 : 13.0) * (0.85 + 0.15 * sin(time * 5.0 + p.z * 0.4)); }
+    else if (mat == M_LAMP) { float bl = 0.35 + 0.65 * smoothstep(0.55, 0.62, fract(time * 1.1 + float(I.seed & 15u) * 0.19)); s.base = vec3(0.1); s.emit = (I.team == 1u ? vec3(1.0, 0.12, 0.05) : vec3(0.95, 0.97, 1.0)) * 32.0 * bl; }
+    else if (mat == M_SCORCHED) { s.base = vec3(0.028, 0.025, 0.023) * (0.5 + n2.r); s.metal = 0.5; s.rough = 0.75; s.N = normalize(N + toWorld * (n2.rga - 0.5) * 0.5); float h = I.p2 * smoothstep(0.42, 0.72, n2.b * 0.6 + n2.a * 0.5); if (S > 8.0) h = 0.45 * smoothstep(0.45, 0.7, n2.b * 0.6 + n2.r * 0.5); if (I.p2 < 0.0) { float e = smoothstep(0.50, 0.80, noiseTex3(p * 0.0042).b * 0.55 + noiseTex3(p * 0.012).r * 0.45 + 0.02); h = e * 0.80; } s.emit = mix(vec3(1.0, 0.13, 0.02), vec3(1.0, 0.40, 0.10), h) * h * h * (I.p2 < 0.0 || S > 8.0 ? 26.0 * mix(1.0, 0.16, smoothstep(36.6, 38.4, time)) : 11.0); }
+    else if (mat == M_REACTOR) { vec3 u = p / 46.0; float a = noiseTex3(u * 0.55 + vec3(0, time * 0.05, time * 0.03)).b, b = noiseTex3(u * 1.4 - vec3(time * 0.09, 0, time * 0.04)).b; float f = smoothstep(0.35, 0.95, a * 0.75 + b * 0.45); s.base = vec3(0); s.emitL = mix(vec3(1.0, 0.20, 0.03) * 6.0, vec3(1.0, 0.72, 0.36) * 42.0, f * f); }
+    else if (mat == M_EYE) { s.base = vec3(0.02); s.coat = 1.0; s.coatRough = 0.05; s.emit = vec3(1.0, 0.06, 0.025) * (S > 8.0 ? 7.0 : 14.0) * (0.6 + 0.6 * fract(q.x * 6.0 / S)); }
+    else if (mat == M_BAY) { float bars = step(0.18, fract(p.z / 5.5)); s.base = vec3(0.1); s.emit = vec3(0.75, 0.88, 1.0) * (1.2 + 4.5 * bars * smoothstep(-1.0, 1.0, sin(p.y * 1.4))); }
+    else if (mat >= M_HELMET) interior(mat, p, q, U, W, N, toWorld, sd, foot, time, s);
+    return s;
+}
