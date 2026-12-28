@@ -10,6 +10,8 @@ An offline path tracer in C++20 and Vulkan ray queries, and the 55-second space 
 | ![Twin guns on a cruiser's hull fire red lasers](docs/guns.jpg) | ![The hero ship flies down the mothership's trench under fire](docs/trench.jpg) |
 | ![The battle seen over the pilot's shoulder, through the canopy](docs/cockpit.jpg) | ![The pilot, with the cockpit reflected in the visor](docs/pilot.jpg) |
 
+**How it was made:** [Directing a Space Battle with Claude Opus 5.6](https://ezjones.github.io/posts/directing-a-space-battle/)
+
 Written with Claude Opus 5.6 in [Claude Code](https://claude.com/claude-code). The rendering core started in [Cab 9 Chase](https://github.com/ezjones/cab-9-chase).
 
 **Contents:** [At a glance](#at-a-glance) · [One frame](#one-frame) · [Path tracer](#path-tracer) · [Motion blur](#motion-blur) · [Materials](#materials) · [Explosions](#explosions) · [Finishing](#finishing) · [Scene and time](#scene-and-time) · [Performance](#performance-and-memory) · [Build](#build) · [Usage](#usage) · [Code map](#code-map) · [Limits](#limits-and-shortcuts)
